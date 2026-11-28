@@ -45,7 +45,13 @@ D-018: verified email required before payment. D-020: external integrations via 
 | P2-10 Daily reconciliation + minimal admin | MERGED #51 (after R1 audit fail-closed, R2 audit tests, R3 outbox no_consumer) |
 | P2-11 Failure-scenario suite + supplier reject | MERGED #53 — 8/8 scenarios green in CI |
 
-**Phase 2 technically complete — gate review `reports/PHASE-2-GATE.md` awaiting Owner decision.**
+**Phase 2 technically complete. Owner approved release-readiness track (D-024).**
+
+| R task | Status |
+|---|---|
+| R-1 Platform settings + encrypted provider secrets | READY — spec in implementation/tasks |
+| R-2 VNPay adapter + protocol simulator | SPEC READY (after R-1) |
+| R-3…R-6 | planned (MASTER_ROADMAP) |
 
 
 ## Pause (2026-11-28 00:10 ICT)
