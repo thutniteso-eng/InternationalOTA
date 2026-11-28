@@ -18,6 +18,9 @@ P1-01 monorepo skeleton · P1-02 CI (lint/typecheck/test/vuln/licence gate) · P
 ## Phase 2 task list
 P2-01 catalog · P2-02 dated inventory (DB-enforced non-negative) · P2-03 pricing + cancellation policy snapshot · P2-04 booking aggregate/state machine/holds · P2-05 saga orchestration with compensation · P2-06 first PSP adapter + webhooks · P2-07 cancel/refund · P2-08 notifications · P2-09 customer web · P2-10 minimal admin + daily reconciliation · P2-11 failure-scenario suite in CI.
 
+## Release-readiness track (D-024)
+R-1 platform settings (company profile, encrypted provider secrets) · R-2 VNPay adapter + protocol simulator · R-3 catalog/supplier/pricing/inventory admin UI · R-4 legal/policy pages (lawyer templates) · R-5 security review (admin 2FA, rate limits, ASVS L1) · R-6 production infra (VPS, domain, TLS, backups, monitoring) — last, when VPS/domain exist.
+
 ## Mandatory failure scenarios before live sales
 1) 50 concurrent requests for last seat → exactly 1 booking · 2) double pay click → one charge · 3) duplicate/early webhook → correct final state · 4) paid but supplier rejects → auto refund · 5) crash mid-saga → resumes, no loss · 6) hold expires as payment arrives → consistent outcome · 7) price change before pay → reconfirm · 8) cancel during confirm → no contradictory state.
 
