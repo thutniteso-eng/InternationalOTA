@@ -697,9 +697,15 @@ describe('Identity & access module integration tests (P1-06)', () => {
     const savedNodeEnv = process.env['NODE_ENV'];
     const savedAppEnv = process.env['APP_ENV'];
     const savedPublicBaseUrl = process.env['PUBLIC_BASE_URL'];
+    const savedSettingsKeys = process.env['SETTINGS_ENCRYPTION_KEYS'];
+    const savedSettingsActiveKey = process.env['SETTINGS_ACTIVE_KEY_ID'];
     process.env['NODE_ENV'] = 'production';
     process.env['APP_ENV'] = 'production';
     process.env['PUBLIC_BASE_URL'] = 'https://prod-di-check.example.com';
+    process.env['SETTINGS_ACTIVE_KEY_ID'] = 'k1';
+    process.env['SETTINGS_ENCRYPTION_KEYS'] = JSON.stringify({
+      k1: Buffer.alloc(32, 5).toString('base64'),
+    });
     try {
       await expect(
         Test.createTestingModule({
@@ -730,6 +736,16 @@ describe('Identity & access module integration tests (P1-06)', () => {
         delete process.env['PUBLIC_BASE_URL'];
       } else {
         process.env['PUBLIC_BASE_URL'] = savedPublicBaseUrl;
+      }
+      if (savedSettingsKeys === undefined) {
+        delete process.env['SETTINGS_ENCRYPTION_KEYS'];
+      } else {
+        process.env['SETTINGS_ENCRYPTION_KEYS'] = savedSettingsKeys;
+      }
+      if (savedSettingsActiveKey === undefined) {
+        delete process.env['SETTINGS_ACTIVE_KEY_ID'];
+      } else {
+        process.env['SETTINGS_ACTIVE_KEY_ID'] = savedSettingsActiveKey;
       }
     }
   });

@@ -18,6 +18,7 @@ import {
   PAYMENT_RECONCILIATION_WORKER_PORT,
   REFUND_EXECUTOR_WORKER_PORT,
 } from '../messaging/index.js';
+import { SettingsModule } from '../settings/index.js';
 import { MockPaymentProvider } from './mock-payment.provider.js';
 import { MockPspController } from './mock-psp.controller.js';
 import { PaymentProviderRegistry } from './payment-provider.registry.js';
@@ -25,13 +26,22 @@ import { PaymentsController } from './payments.controller.js';
 import { PaymentsService } from './payments.service.js';
 import { RefundAdminController } from './refund-admin.controller.js';
 import { RefundService } from './refund.service.js';
+import { VnpayStubPaymentProvider } from './vnpay-stub.provider.js';
 
 @Module({
-  imports: [IdentityModule, BookingModule, InventoryModule, FinanceModule, MessagingModule],
+  imports: [
+    IdentityModule,
+    BookingModule,
+    InventoryModule,
+    FinanceModule,
+    MessagingModule,
+    SettingsModule,
+  ],
   controllers: [PaymentsController, MockPspController, RefundAdminController],
   providers: [
     PaymentProviderRegistry,
     MockPaymentProvider,
+    VnpayStubPaymentProvider,
     RefundService,
     PaymentsService,
     {

@@ -19,6 +19,10 @@ import {
   type BookingDetailDto,
   type InitiateCheckoutResponseDto,
 } from '@/lib/booking-api';
+import {
+  fetchBrowserPublicPaymentProviders,
+  type PublicEnabledPaymentProviderDto,
+} from '@/lib/settings-api';
 
 function statusBadgeClass(status: string): string {
   switch (status) {
@@ -49,6 +53,10 @@ export function BookingDetailClient({
 
   const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [enabledProviders, setEnabledProviders] = useState<
+    readonly PublicEnabledPaymentProviderDto[]
+  >([]);
+  const [selectedProvider, setSelectedProvider] = useState<string>('');
 
   const [cancelPanelOpen, setCancelPanelOpen] = useState(false);
   const [cancelPreview, setCancelPreview] = useState<BookingCancellationPreviewDto | null>(null);
@@ -59,14 +67,17 @@ export function BookingDetailClient({
 
   const loadState = useCallback(async (): Promise<void> => {
     try {
-      const [sess, res] = await Promise.all([
+      const [sess, res, providers] = await Promise.all([
         fetchBrowserSession(),
         fetch(`/api/bookings/${encodeURIComponent(reference)}`, {
           credentials: 'include',
           cache: 'no-store',
         }),
+        fetchBrowserPublicPaymentProviders(),
       ]);
       setSession(sess);
+      setEnabledProviders(providers);
+      setSelectedProvider((cur) => cur || providers[0]?.provider || '');
       if (res.status === 401) {
         window.location.assign(
           `/${locale}/sign-in?returnTo=${encodeURIComponent(`/${locale}/bookings/${reference}`)}`,
@@ -134,11 +145,21 @@ export function BookingDetailClient({
           'Idempotency-Key': generateIdempotencyKey(),
         },
         body: JSON.stringify({
+          ...(enabledProviders.length > 1 && selectedProvider
+            ? { provider: selectedProvider }
+            : {}),
           returnUrl: `/${locale}/bookings/${booking.reference}/return`,
         }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { detail?: string } | null;
+        const body = (await res.json().catch(() => null)) as {
+          code?: string;
+          detail?: string;
+        } | null;
+        if (body?.code === 'not_configured' && selectedProvider === 'vnpay') {
+          setCheckoutError(t(locale, 'demo.booking.providerVnpayNotConfigured'));
+          return;
+        }
         setCheckoutError(body?.detail ?? t(locale, 'demo.booking.checkoutError'));
         return;
       }
@@ -350,6 +371,32 @@ export function BookingDetailClient({
 
         {isHoldActiveStatus ? (
           <div className="actionBlock">
+            {enabledProviders.length > 1 ? (
+              <fieldset className="providerSelectorGroup" data-testid="checkout-provider-selector">
+                <legend className="adminFieldLabel">
+                  {t(locale, 'demo.booking.providerLabel')}
+                </legend>
+                {enabledProviders.map((prov) => {
+                  const rawLabel = prov.config['label'];
+                  const labelText =
+                    typeof rawLabel === 'string' && rawLabel.trim().length > 0
+                      ? rawLabel
+                      : prov.provider.toUpperCase();
+                  return (
+                    <label key={prov.provider} className="adminCheckRow">
+                      <input
+                        type="radio"
+                        name="payment-provider"
+                        value={prov.provider}
+                        checked={selectedProvider === prov.provider}
+                        onChange={() => setSelectedProvider(prov.provider)}
+                      />
+                      <span>{labelText}</span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            ) : null}
             <button
               type="button"
               className="primaryButton bookButton"

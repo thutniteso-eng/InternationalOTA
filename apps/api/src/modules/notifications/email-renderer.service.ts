@@ -11,7 +11,15 @@ import { resolveAppEnv } from '@internationalota/shared';
 import { Injectable } from '@nestjs/common';
 import type { BookingNotificationContext } from '../booking/index.js';
 import type { CatalogNotificationProductSummary } from '../catalog/index.js';
+import type { PublicCompanyDto } from '../settings/index.js';
 import type { RenderedEmailContent } from './notifications.types.js';
+
+function formatCompanyEmailFooter(company?: PublicCompanyDto): string {
+  if (!company) {
+    return '';
+  }
+  return `${company.legalName} — ${company.address} · ${company.phone} · ${company.email}`;
+}
 
 const DEFAULT_PUBLIC_WEB_BASE_URL = 'http://localhost:3000';
 const DEFAULT_REFUND_BUSINESS_DAYS = 5;
@@ -53,8 +61,10 @@ export class EmailTemplateRenderer {
     rows: readonly { readonly label: string; readonly value: string }[],
     extraSectionsHtml: string,
     cta: { readonly label: string; readonly url: string } | null,
+    companyProfile?: PublicCompanyDto,
   ): string {
     const isProd = resolveAppEnv() === 'production';
+    const companyFooter = formatCompanyEmailFooter(companyProfile);
     const demoFooter = isProd ? '' : t(locale, 'notifications.email.demoFooter');
     const rowsHtml = rows
       .map(
@@ -67,9 +77,21 @@ export class EmailTemplateRenderer {
       ? `<p style="margin:20px 0;"><a href="${escapeHtml(cta.url)}" style="display:inline-block;padding:10px 18px;background:#0f766e;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;font-size:14px;">${escapeHtml(cta.label)}</a></p>`
       : '';
 
-    const footerHtml = demoFooter
-      ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;"/><p style="color:#64748b;font-size:12px;">${escapeHtml(demoFooter)}</p>`
-      : '';
+    const footerParts: string[] = [];
+    if (companyFooter) {
+      footerParts.push(
+        `<p style="color:#475569;font-size:12px;margin:0 0 6px;">${escapeHtml(companyFooter)}</p>`,
+      );
+    }
+    if (demoFooter) {
+      footerParts.push(
+        `<p style="color:#64748b;font-size:12px;margin:0;">${escapeHtml(demoFooter)}</p>`,
+      );
+    }
+    const footerHtml =
+      footerParts.length > 0
+        ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;"/>${footerParts.join('')}`
+        : '';
 
     return `<!DOCTYPE html>
 <html lang="${escapeHtml(locale)}">
@@ -93,8 +115,10 @@ export class EmailTemplateRenderer {
     rows: readonly { readonly label: string; readonly value: string }[],
     extraLines: readonly string[],
     cta: { readonly label: string; readonly url: string } | null,
+    companyProfile?: PublicCompanyDto,
   ): string {
     const isProd = resolveAppEnv() === 'production';
+    const companyFooter = formatCompanyEmailFooter(companyProfile);
     const lines: string[] = [heading, '', intro, ''];
     for (const r of rows) {
       lines.push(`${r.label}: ${r.value}`);
@@ -105,8 +129,14 @@ export class EmailTemplateRenderer {
     if (cta) {
       lines.push('', `${cta.label}: ${cta.url}`);
     }
-    if (!isProd) {
-      lines.push('', '---', t(locale, 'notifications.email.demoFooter'));
+    if (companyFooter || !isProd) {
+      lines.push('', '---');
+      if (companyFooter) {
+        lines.push(companyFooter);
+      }
+      if (!isProd) {
+        lines.push(t(locale, 'notifications.email.demoFooter'));
+      }
     }
     return lines.join('\n');
   }
@@ -114,6 +144,7 @@ export class EmailTemplateRenderer {
   renderIdentityVerification(params: {
     readonly url: string;
     readonly locale?: string;
+    readonly companyProfile?: PublicCompanyDto;
   }): RenderedEmailContent {
     const locale = resolveEmailLocale(params.locale ?? process.env['DEFAULT_LOCALE']);
     const subject = t(locale, 'notifications.email.identity.verifySubject');
@@ -122,14 +153,15 @@ export class EmailTemplateRenderer {
     const cta = { label: ctaLabel, url: params.url };
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, [], [], cta),
-      html: this.wrapHtml(locale, subject, intro, [], '', cta),
+      text: this.wrapText(locale, subject, intro, [], [], cta, params.companyProfile),
+      html: this.wrapHtml(locale, subject, intro, [], '', cta, params.companyProfile),
     };
   }
 
   renderIdentityResetPassword(params: {
     readonly url: string;
     readonly locale?: string;
+    readonly companyProfile?: PublicCompanyDto;
   }): RenderedEmailContent {
     const locale = resolveEmailLocale(params.locale ?? process.env['DEFAULT_LOCALE']);
     const subject = t(locale, 'notifications.email.identity.resetSubject');
@@ -138,14 +170,15 @@ export class EmailTemplateRenderer {
     const cta = { label: ctaLabel, url: params.url };
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, [], [], cta),
-      html: this.wrapHtml(locale, subject, intro, [], '', cta),
+      text: this.wrapText(locale, subject, intro, [], [], cta, params.companyProfile),
+      html: this.wrapHtml(locale, subject, intro, [], '', cta, params.companyProfile),
     };
   }
 
   renderBookingHeld(
     ctx: BookingNotificationContext,
     product: CatalogNotificationProductSummary | null,
+    companyProfile?: PublicCompanyDto,
   ): RenderedEmailContent {
     const booking = ctx.booking;
     const locale = resolveEmailLocale(booking.contactLocale);
@@ -185,14 +218,15 @@ export class EmailTemplateRenderer {
 
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, rows, [], cta),
-      html: this.wrapHtml(locale, subject, intro, rows, '', cta),
+      text: this.wrapText(locale, subject, intro, rows, [], cta, companyProfile),
+      html: this.wrapHtml(locale, subject, intro, rows, '', cta, companyProfile),
     };
   }
 
   renderBookingConfirmed(
     ctx: BookingNotificationContext,
     product: CatalogNotificationProductSummary | null,
+    companyProfile?: PublicCompanyDto,
   ): RenderedEmailContent {
     const booking = ctx.booking;
     const locale = resolveEmailLocale(booking.contactLocale);
@@ -250,14 +284,15 @@ export class EmailTemplateRenderer {
 
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, rows, extraText, cta),
-      html: this.wrapHtml(locale, subject, intro, rows, extraHtml, cta),
+      text: this.wrapText(locale, subject, intro, rows, extraText, cta, companyProfile),
+      html: this.wrapHtml(locale, subject, intro, rows, extraHtml, cta, companyProfile),
     };
   }
 
   renderBookingExpired(
     ctx: BookingNotificationContext,
     product: CatalogNotificationProductSummary | null,
+    companyProfile?: PublicCompanyDto,
   ): RenderedEmailContent {
     const booking = ctx.booking;
     const locale = resolveEmailLocale(booking.contactLocale);
@@ -284,14 +319,15 @@ export class EmailTemplateRenderer {
 
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, rows, [], cta),
-      html: this.wrapHtml(locale, subject, intro, rows, '', cta),
+      text: this.wrapText(locale, subject, intro, rows, [], cta, companyProfile),
+      html: this.wrapHtml(locale, subject, intro, rows, '', cta, companyProfile),
     };
   }
 
   renderBookingCancelled(
     ctx: BookingNotificationContext,
     product: CatalogNotificationProductSummary | null,
+    companyProfile?: PublicCompanyDto,
   ): RenderedEmailContent {
     const booking = ctx.booking;
     const locale = resolveEmailLocale(booking.contactLocale);
@@ -347,8 +383,8 @@ export class EmailTemplateRenderer {
 
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, rows, [], cta),
-      html: this.wrapHtml(locale, subject, intro, rows, '', cta),
+      text: this.wrapText(locale, subject, intro, rows, [], cta, companyProfile),
+      html: this.wrapHtml(locale, subject, intro, rows, '', cta, companyProfile),
     };
   }
 
@@ -357,6 +393,7 @@ export class EmailTemplateRenderer {
     product: CatalogNotificationProductSummary | null,
     refundAmountMinor: bigint,
     currency: CurrencyCode,
+    companyProfile?: PublicCompanyDto,
   ): RenderedEmailContent {
     const booking = ctx.booking;
     const locale = resolveEmailLocale(booking.contactLocale);
@@ -389,8 +426,8 @@ export class EmailTemplateRenderer {
 
     return {
       subject,
-      text: this.wrapText(locale, subject, intro, rows, [], cta),
-      html: this.wrapHtml(locale, subject, intro, rows, '', cta),
+      text: this.wrapText(locale, subject, intro, rows, [], cta, companyProfile),
+      html: this.wrapHtml(locale, subject, intro, rows, '', cta, companyProfile),
     };
   }
 }

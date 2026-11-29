@@ -1,6 +1,51 @@
 import { formatMoney, type BuiltinLocale } from '@internationalota/i18n';
 import { createMoney, type CurrencyCode } from '@internationalota/money';
 import type { BookingDetailDto, BookingStatus, CustomerBookingListResponse } from './booking-api';
+import type { PublicCompanyDto } from './settings-api';
+
+export interface CompanyProfileDto extends PublicCompanyDto {
+  readonly version: number;
+  readonly createdBy: string;
+  readonly createdAt: string;
+}
+
+export interface CompanyProfileFieldDiffDto {
+  readonly field: string;
+  readonly previous: string | boolean | null;
+  readonly current: string | boolean | null;
+}
+
+export interface CompanyProfileHistoryEntryDto {
+  readonly version: number;
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly isPlaceholder: boolean;
+  readonly changes: readonly CompanyProfileFieldDiffDto[];
+}
+
+export interface AdminCompanyProfileResponseDto {
+  readonly profile: CompanyProfileDto;
+  readonly history: readonly CompanyProfileHistoryEntryDto[];
+}
+
+export interface PaymentProviderAdminDto {
+  readonly provider: 'mock' | 'vnpay';
+  readonly version: number;
+  readonly enabled: boolean;
+  readonly displayOrder: number;
+  readonly environment: 'sandbox' | 'production';
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly hasSecret: boolean;
+  readonly secretLast4: string | null;
+  readonly secretKeyId: string | null;
+  readonly createdBy: string;
+  readonly createdAt: string;
+}
+
+export interface AdminPaymentProviderListResponseDto {
+  readonly items: readonly PaymentProviderAdminDto[];
+  readonly activeKeyId: string;
+}
 
 export interface AdminBookingWindowStats {
   readonly byStatus: Record<BookingStatus, number>;

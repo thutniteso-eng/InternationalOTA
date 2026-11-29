@@ -33,7 +33,7 @@ export async function applyRuntimeRoleGrants(
 
   await db.execute(
     sql.raw(
-      `GRANT USAGE ON SCHEMA reference, identity, platform, finance, supply, catalog, inventory, pricing, booking, payments, notifications, ops TO ${roleIdent};`,
+      `GRANT USAGE ON SCHEMA reference, identity, platform, finance, supply, catalog, inventory, pricing, booking, payments, notifications, ops, settings TO ${roleIdent};`,
     ),
   );
   await db.execute(sql.raw(`GRANT SELECT ON ALL TABLES IN SCHEMA reference TO ${roleIdent};`));
@@ -104,12 +104,17 @@ export async function applyRuntimeRoleGrants(
   );
   await db.execute(
     sql.raw(
-      `GRANT USAGE ON ALL SEQUENCES IN SCHEMA reference, identity, platform, finance, supply, catalog, inventory, pricing, booking, payments, notifications, ops TO ${roleIdent};`,
+      `GRANT SELECT, INSERT ON TABLE settings.company_profile_versions, settings.payment_provider_versions TO ${roleIdent};`,
     ),
   );
   await db.execute(
     sql.raw(
-      `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA finance, catalog, inventory, pricing, booking, payments, notifications, ops TO ${roleIdent};`,
+      `GRANT USAGE ON ALL SEQUENCES IN SCHEMA reference, identity, platform, finance, supply, catalog, inventory, pricing, booking, payments, notifications, ops, settings TO ${roleIdent};`,
+    ),
+  );
+  await db.execute(
+    sql.raw(
+      `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA finance, catalog, inventory, pricing, booking, payments, notifications, ops, settings TO ${roleIdent};`,
     ),
   );
 

@@ -62,7 +62,10 @@ export type AdminAuditAction =
   | 'departure_cancel'
   | 'booking_reject'
   | 'reconciliation_run'
-  | 'admin_role_grant';
+  | 'admin_role_grant'
+  | 'company_profile_update'
+  | 'payment_provider_update'
+  | 'settings_key_rotate';
 
 export interface AdminAuditRecordInput {
   readonly actorUserId: string;
