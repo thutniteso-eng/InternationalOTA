@@ -49,8 +49,8 @@ D-018: verified email required before payment. D-020: external integrations via 
 
 | R task | Status |
 |---|---|
-| R-1 Platform settings + encrypted provider secrets | READY — spec in implementation/tasks |
-| R-2 VNPay adapter + protocol simulator | SPEC READY (after R-1) |
+| R-1 Platform settings + encrypted provider secrets | MERGED #56 |
+| R-2 VNPay adapter + protocol simulator (+F-a, F-b) | READY — spec in implementation/tasks |
 | R-3…R-6 | planned (MASTER_ROADMAP) |
 
 

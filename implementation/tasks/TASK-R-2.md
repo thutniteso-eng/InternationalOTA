@@ -64,6 +64,10 @@ Read:
 - If both providers are enabled, the booking page offers a payment-method choice: **VNPay (ATM/QR/thẻ)** and, in non-production only, **Mock**.
 - The VNPay error codes from the return redirect are shown as friendly localized messages: 24 cancelled, 51 insufficient funds, 11 timeout, and others generic. Status is still taken from the API.
 
+### D. Carry-over from R-1 review
+- **F-a:** the settings key-ring ephemeral fallback is allowed only for `APP_ENV` local/test; staging and production refuse to start without `SETTINGS_ENCRYPTION_KEYS`/`SETTINGS_ACTIVE_KEY_ID` (tests).
+- **F-b:** provider secrets must be ≥ 16 characters (422 `settings.secret_too_short`); `last4` is never shown for shorter values (tests).
+
 ## OUT OF SCOPE
 Real VNPay credentials, OnePay, installment/token payments, settlement file import, VNPay QR-only flows, card storage.
 
