@@ -27,6 +27,7 @@ import {
   type NotificationEmailSenderWorkerPort,
   OutboxService,
 } from '../messaging/index.js';
+import { SettingsService } from '../settings/index.js';
 import { EmailTemplateRenderer, resolveEmailLocale } from './email-renderer.service.js';
 import { hashRecipientEmail, redactEmailAddresses } from './email-transport.js';
 import { NotificationsEmailSender } from './notifications-email-sender.service.js';
@@ -76,6 +77,7 @@ export class NotificationsService
     private readonly outboxService: OutboxService,
     @Optional() @Inject(EMAIL_SENDER) private readonly identityEmailSender?: EmailSender,
     @Optional() private readonly jobQueueService?: JobQueueService,
+    @Optional() private readonly settingsService?: SettingsService,
   ) {}
 
   onModuleInit(): void {
@@ -389,27 +391,36 @@ export class NotificationsService
       ctx.booking.productId,
       claimed.locale,
     );
+    const companyProfile = this.settingsService
+      ? await this.settingsService.getPublicCompanyProfile().catch(() => undefined)
+      : undefined;
 
     let rendered: { subject: string; text: string; html: string };
     switch (claimed.template) {
       case 'booking_held':
-        rendered = this.renderer.renderBookingHeld(ctx, product);
+        rendered = this.renderer.renderBookingHeld(ctx, product, companyProfile);
         break;
       case 'booking_confirmed':
-        rendered = this.renderer.renderBookingConfirmed(ctx, product);
+        rendered = this.renderer.renderBookingConfirmed(ctx, product, companyProfile);
         break;
       case 'booking_expired':
-        rendered = this.renderer.renderBookingExpired(ctx, product);
+        rendered = this.renderer.renderBookingExpired(ctx, product, companyProfile);
         break;
       case 'booking_cancelled':
-        rendered = this.renderer.renderBookingCancelled(ctx, product);
+        rendered = this.renderer.renderBookingCancelled(ctx, product, companyProfile);
         break;
       case 'refund_succeeded': {
         const refundAmountMinor =
           cachedRefund?.amountMinor ??
           (ctx.booking.refund ? BigInt(ctx.booking.refund.amountMinor) : 0n);
         const currency = cachedRefund?.currency ?? (ctx.booking.currency.trim() as CurrencyCode);
-        rendered = this.renderer.renderRefundSucceeded(ctx, product, refundAmountMinor, currency);
+        rendered = this.renderer.renderRefundSucceeded(
+          ctx,
+          product,
+          refundAmountMinor,
+          currency,
+          companyProfile,
+        );
         break;
       }
     }

@@ -15,6 +15,7 @@ import { NotificationsModule } from './modules/notifications/index.js';
 import { OpsModule } from './modules/ops/index.js';
 import { PaymentsModule } from './modules/payments/index.js';
 import { PricingModule } from './modules/pricing/index.js';
+import { SettingsModule } from './modules/settings/index.js';
 import { SupplyModule } from './modules/supply/index.js';
 
 @Module({
@@ -24,6 +25,7 @@ import { SupplyModule } from './modules/supply/index.js';
     IdentityModule,
     IdempotencyModule,
     MessagingModule,
+    SettingsModule,
     FinanceModule,
     SupplyModule,
     // Registered before CatalogModule so /catalog/products/:productId/{quote,availability} match before :locale/:slug.

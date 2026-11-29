@@ -1,5 +1,6 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { EmailSender } from '../identity/index.js';
+import { SettingsService } from '../settings/index.js';
 import { EmailTemplateRenderer } from './email-renderer.service.js';
 import { hashRecipientEmail } from './email-transport.js';
 import { EMAIL_TRANSPORT, type EmailTransport } from './notifications.types.js';
@@ -16,6 +17,7 @@ export class NotificationsEmailSender implements EmailSender {
   constructor(
     @Inject(EMAIL_TRANSPORT) private readonly transport: EmailTransport,
     private readonly renderer: EmailTemplateRenderer,
+    @Optional() private readonly settingsService?: SettingsService,
   ) {}
 
   isLogOnly(): boolean {
@@ -23,7 +25,13 @@ export class NotificationsEmailSender implements EmailSender {
   }
 
   async sendVerificationEmail(params: { to: string; url: string }): Promise<void> {
-    const rendered = this.renderer.renderIdentityVerification({ url: params.url });
+    const companyProfile = this.settingsService
+      ? await this.settingsService.getPublicCompanyProfile().catch(() => undefined)
+      : undefined;
+    const rendered = this.renderer.renderIdentityVerification({
+      url: params.url,
+      ...(companyProfile ? { companyProfile } : {}),
+    });
     const res = await this.transport.send({
       to: params.to,
       subject: rendered.subject,
@@ -41,7 +49,13 @@ export class NotificationsEmailSender implements EmailSender {
   }
 
   async sendResetPasswordEmail(params: { to: string; url: string }): Promise<void> {
-    const rendered = this.renderer.renderIdentityResetPassword({ url: params.url });
+    const companyProfile = this.settingsService
+      ? await this.settingsService.getPublicCompanyProfile().catch(() => undefined)
+      : undefined;
+    const rendered = this.renderer.renderIdentityResetPassword({
+      url: params.url,
+      ...(companyProfile ? { companyProfile } : {}),
+    });
     const res = await this.transport.send({
       to: params.to,
       subject: rendered.subject,

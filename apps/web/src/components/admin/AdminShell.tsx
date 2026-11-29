@@ -65,6 +65,16 @@ export function AdminShell({
       label: t(locale, 'admin.nav.reconciliation'),
       exact: false,
     },
+    {
+      href: `/${locale}/admin/settings/company`,
+      label: t(locale, 'admin.nav.company'),
+      exact: false,
+    },
+    {
+      href: `/${locale}/admin/settings/providers`,
+      label: t(locale, 'admin.nav.providers'),
+      exact: false,
+    },
   ];
 
   return (

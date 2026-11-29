@@ -557,6 +557,11 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
       provider: 'mock',
       mode: 'simulator',
       version: 1,
+      configVersion: 1,
+      environment: 'sandbox',
+      config: { label: 'Mock PSP (Demo)' },
+      hasSecret: false,
+      secretLast4: null,
     });
 
     expectedClearingTotalMinor += 1_500_000n;
@@ -985,8 +990,14 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
 
     const savedAppEnv = process.env['APP_ENV'];
     const savedPublicBaseUrl = process.env['PUBLIC_BASE_URL'];
+    const savedSettingsKeys = process.env['SETTINGS_ENCRYPTION_KEYS'];
+    const savedSettingsActiveKey = process.env['SETTINGS_ACTIVE_KEY_ID'];
     process.env['APP_ENV'] = 'production';
     process.env['PUBLIC_BASE_URL'] = 'https://prod.example.com';
+    process.env['SETTINGS_ACTIVE_KEY_ID'] = 'k1';
+    process.env['SETTINGS_ENCRYPTION_KEYS'] = JSON.stringify({
+      k1: Buffer.alloc(32, 7).toString('base64'),
+    });
     let prodApp: INestApplication | undefined;
     try {
       const prodModule = await Test.createTestingModule({
@@ -1064,6 +1075,16 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
         delete process.env['PUBLIC_BASE_URL'];
       } else {
         process.env['PUBLIC_BASE_URL'] = savedPublicBaseUrl;
+      }
+      if (savedSettingsKeys === undefined) {
+        delete process.env['SETTINGS_ENCRYPTION_KEYS'];
+      } else {
+        process.env['SETTINGS_ENCRYPTION_KEYS'] = savedSettingsKeys;
+      }
+      if (savedSettingsActiveKey === undefined) {
+        delete process.env['SETTINGS_ACTIVE_KEY_ID'];
+      } else {
+        process.env['SETTINGS_ACTIVE_KEY_ID'] = savedSettingsActiveKey;
       }
     }
   });

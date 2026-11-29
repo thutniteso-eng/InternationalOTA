@@ -1184,10 +1184,16 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
     const savedSmtpHost = process.env['SMTP_HOST'];
     const savedSmtpPort = process.env['SMTP_PORT'];
     const savedMailFrom = process.env['MAIL_FROM'];
+    const savedSettingsKeys = process.env['SETTINGS_ENCRYPTION_KEYS'];
+    const savedSettingsActiveKey = process.env['SETTINGS_ACTIVE_KEY_ID'];
 
     process.env['NODE_ENV'] = 'production';
     process.env['APP_ENV'] = 'production';
     process.env['PUBLIC_BASE_URL'] = 'https://prod-notif-guard.example.com';
+    process.env['SETTINGS_ACTIVE_KEY_ID'] = 'k1';
+    process.env['SETTINGS_ENCRYPTION_KEYS'] = JSON.stringify({
+      k1: Buffer.alloc(32, 9).toString('base64'),
+    });
 
     try {
       // 1. No SMTP_HOST in production -> fails Identity/EmailSender guard on compile
@@ -1241,6 +1247,10 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
       else process.env['SMTP_PORT'] = savedSmtpPort;
       if (savedMailFrom === undefined) delete process.env['MAIL_FROM'];
       else process.env['MAIL_FROM'] = savedMailFrom;
+      if (savedSettingsKeys === undefined) delete process.env['SETTINGS_ENCRYPTION_KEYS'];
+      else process.env['SETTINGS_ENCRYPTION_KEYS'] = savedSettingsKeys;
+      if (savedSettingsActiveKey === undefined) delete process.env['SETTINGS_ACTIVE_KEY_ID'];
+      else process.env['SETTINGS_ACTIVE_KEY_ID'] = savedSettingsActiveKey;
     }
   });
 });

@@ -15,6 +15,7 @@
     "staging:cleanup-test-data": "pnpm build && node dist/scripts/staging-cleanup-test-data.js",
     "staging:outbox-cleanup": "pnpm build && node dist/scripts/staging-outbox-cleanup.js",
     "admin:grant": "pnpm build && node dist/scripts/admin-grant.js",
+    "settings:rotate-key": "pnpm build && node dist/scripts/settings-rotate-key.js",
     "format:check": "prettier --check src test"
   },
   "dependencies": {

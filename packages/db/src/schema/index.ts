@@ -9,4 +9,5 @@ export * from './payments.ts';
 export * from './platform.ts';
 export * from './pricing.ts';
 export * from './reference.ts';
+export * from './settings.ts';
 export * from './supply.ts';

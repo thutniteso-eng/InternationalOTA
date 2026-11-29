@@ -162,6 +162,20 @@
       "when": 1795858091415,
       "tag": "0022_silly_mathemanic",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795907824523,
+      "tag": "0023_lucky_vampiro",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795907833735,
+      "tag": "0024_settings_immutability_and_seed",
+      "breakpoints": true
     }
   ]
 }

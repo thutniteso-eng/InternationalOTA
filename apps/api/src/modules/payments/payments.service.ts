@@ -15,7 +15,14 @@ import {
 import { type CurrencyCode, createMoney } from '@internationalota/money';
 import { type ReconciliationFinding, resolveAppEnv } from '@internationalota/shared';
 import { parseLocalDate } from '@internationalota/time';
-import { Inject, Injectable, Logger, type OnModuleInit, Optional } from '@nestjs/common';
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { FaultInjector } from '../../common/fault-injection/index.js';
 import { DRIZZLE_DB } from '../../database/database.module.js';
 import {
@@ -35,11 +42,14 @@ import {
   OutboxService,
   type PaymentReconciliationWorkerPort,
 } from '../messaging/index.js';
+import { type PaymentProviderName, SettingsService } from '../settings/index.js';
 import { MockPaymentProvider } from './mock-payment.provider.js';
 import { PaymentProviderRegistry } from './payment-provider.registry.js';
 import {
+  paymentInvalidProviderException,
   paymentInvalidReturnUrlException,
   paymentNoProviderException,
+  paymentProviderRequiredException,
   paymentProviderUnavailableException,
   paymentTooManyAttemptsException,
 } from './payments.errors.js';
@@ -53,6 +63,7 @@ import {
   type RefundVerificationResult,
 } from './payments.types.js';
 import { RefundService } from './refund.service.js';
+import { VnpayStubPaymentProvider } from './vnpay-stub.provider.js';
 
 const MAX_ATTEMPTS_PER_BOOKING = 3;
 const CHECKOUT_TIMEOUT_MS = 10_000;
@@ -218,6 +229,8 @@ export class PaymentsService
     private readonly registry: PaymentProviderRegistry,
     private readonly mockProvider: MockPaymentProvider,
     private readonly refundService: RefundService,
+    @Optional() private readonly vnpayStubProvider?: VnpayStubPaymentProvider,
+    @Optional() private readonly settingsService?: SettingsService,
     @Optional() private readonly jobQueueService?: JobQueueService,
     @Optional() @Inject(FaultInjector) private readonly faultInjector?: FaultInjector,
   ) {}
@@ -229,6 +242,9 @@ export class PaymentsService
 
   syncProviderRegistrations(): void {
     const appEnv = resolveAppEnv();
+    if (this.vnpayStubProvider) {
+      this.registry.register(this.vnpayStubProvider);
+    }
     if (this.mockProvider.isAvailable()) {
       this.registry.register(this.mockProvider);
       this.inboxService.registerVerifier(this.mockProvider);
@@ -258,10 +274,51 @@ export class PaymentsService
     customerUserId: string,
     input?: InitiateCheckoutRequestDto,
   ): Promise<InitiateCheckoutResponseDto> {
-    const provider = this.registry.get(input?.provider);
+    const requestedProvider = input?.provider?.trim();
+    const isProd = resolveAppEnv() === 'production';
+
+    let selectedProviderName: string;
+    if (this.settingsService) {
+      const enabledProviders = await this.settingsService.getEnabledPaymentProviders();
+      if (enabledProviders.length === 0) {
+        throw paymentNoProviderException();
+      }
+      if (enabledProviders.length === 1) {
+        const onlyProvider = enabledProviders[0]!.provider;
+        if (requestedProvider && requestedProvider !== onlyProvider) {
+          throw paymentInvalidProviderException(requestedProvider);
+        }
+        selectedProviderName = onlyProvider;
+      } else {
+        if (!requestedProvider) {
+          throw paymentProviderRequiredException();
+        }
+        if (!enabledProviders.some((p) => p.provider === requestedProvider)) {
+          throw paymentInvalidProviderException(requestedProvider);
+        }
+        selectedProviderName = requestedProvider;
+      }
+    } else {
+      selectedProviderName = requestedProvider || '';
+    }
+
+    if (isProd && selectedProviderName === 'mock') {
+      throw paymentNoProviderException();
+    }
+
+    const provider = this.registry.get(selectedProviderName || undefined);
     if (!provider) {
       throw paymentNoProviderException();
     }
+
+    const settingsSnapshot = this.settingsService
+      ? await this.settingsService.getProviderConfigSnapshot(
+          provider.provider as PaymentProviderName,
+        )
+      : null;
+    const providerConfigSnapshot = settingsSnapshot
+      ? { ...provider.getConfigSnapshot(), ...settingsSnapshot }
+      : provider.getConfigSnapshot();
 
     // Tx1: lock booking row, enforce ownership + D-018 + DB expiry clock + < 3 attempts, mark payment_pending, create attempt
     const tx1Result = await this.db.transaction(async (tx) => {
@@ -299,7 +356,7 @@ export class PaymentsService
           providerRef: null,
           amountMinor: BigInt(booking.totalAmountMinor),
           currency: booking.currency,
-          providerConfigSnapshot: provider.getConfigSnapshot(),
+          providerConfigSnapshot,
           status: 'initiated',
           version: 1,
         })
@@ -335,6 +392,9 @@ export class PaymentsService
         tx1Result.booking.id,
         err instanceof Error ? err.message : String(err),
       );
+      if (err instanceof HttpException) {
+        throw err;
+      }
       throw paymentProviderUnavailableException();
     }
 

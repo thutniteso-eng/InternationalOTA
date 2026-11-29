@@ -70,3 +70,29 @@ export function departureCancelReasonRequiredException(): BadRequestException {
     errorCode: 'reason_required',
   });
 }
+
+export function paymentProviderRequiredException(): BadRequestException {
+  return new BadRequestException({
+    message: 'A payment provider selection is required when multiple providers are enabled.',
+    i18nKey: 'payments.checkout.providerRequired',
+    errorCode: 'provider_required',
+  });
+}
+
+export function paymentInvalidProviderException(provider: string): BadRequestException {
+  return new BadRequestException({
+    message: `Payment provider "${provider}" is not enabled or supported.`,
+    i18nKey: 'payments.checkout.invalidProvider',
+    errorCode: 'invalid_provider',
+  });
+}
+
+export function paymentProviderNotConfiguredException(
+  provider: string,
+): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    message: `Payment provider "${provider}" is not configured yet.`,
+    i18nKey: 'payments.checkout.notConfigured',
+    errorCode: 'not_configured',
+  });
+}

@@ -35,6 +35,7 @@ ensure_env_file() {
   auth_secret="$(openssl rand -hex 32)"
   proxy_secret="$(openssl rand -hex 24)"
   mock_psp_secret="$(openssl rand -hex 24)"
+  settings_key_b64="$(openssl rand -base64 32 | tr -d '\n')"
   basic_pass="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 20)"
   basic_hash="$(docker run --rm caddy:2.11.9-alpine caddy hash-password --plaintext "${basic_pass}")"
 
@@ -55,6 +56,8 @@ DATABASE_URL=postgresql://ota_app:${app_pass}@postgres:5432/ota_staging
 BETTER_AUTH_SECRET=${auth_secret}
 PROXY_SHARED_SECRET=${proxy_secret}
 MOCK_PSP_SECRET=${mock_psp_secret}
+SETTINGS_ACTIVE_KEY_ID=k1
+SETTINGS_ENCRYPTION_KEYS={"k1":"${settings_key_b64}"}
 STAGING_BASIC_AUTH_USER=staging
 STAGING_BASIC_AUTH_PASSWORD=${basic_pass}
 STAGING_BASIC_AUTH_HASH='${basic_hash}'
@@ -94,6 +97,11 @@ ensure_env_file
 
 if [[ -z "$(get_env_var MOCK_PSP_SECRET || true)" ]]; then
   upsert_env_var "MOCK_PSP_SECRET" "$(openssl rand -hex 24)"
+fi
+
+if [[ -z "$(get_env_var SETTINGS_ENCRYPTION_KEYS || true)" ]]; then
+  upsert_env_var "SETTINGS_ACTIVE_KEY_ID" "k1"
+  upsert_env_var "SETTINGS_ENCRYPTION_KEYS" "{\"k1\":\"$(openssl rand -base64 32 | tr -d '\n')\"}"
 fi
 
 chmod 755 "${STAGING_DIR}/postgres-init.sh"

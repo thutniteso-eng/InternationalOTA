@@ -4,6 +4,7 @@ import { BookingModule } from '../booking/index.js';
 import { CatalogModule } from '../catalog/index.js';
 import { IdentityModule } from '../identity/index.js';
 import { MessagingModule, NOTIFICATION_EMAIL_SENDER_WORKER_PORT } from '../messaging/index.js';
+import { SettingsModule } from '../settings/index.js';
 import { EmailTemplateRenderer } from './email-renderer.service.js';
 import {
   LogEmailTransport,
@@ -15,7 +16,7 @@ import { NotificationsService } from './notifications.service.js';
 import { EMAIL_TRANSPORT } from './notifications.types.js';
 
 @Module({
-  imports: [IdentityModule, MessagingModule, BookingModule, CatalogModule],
+  imports: [IdentityModule, MessagingModule, BookingModule, CatalogModule, SettingsModule],
   providers: [
     EmailTemplateRenderer,
     LogEmailTransport,

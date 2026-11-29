@@ -3,12 +3,14 @@ import { t } from '@internationalota/i18n';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { CompanyFooter } from '@/components/CompanyFooter';
 import { DemoBanner } from '@/components/DemoBanner';
 import {
   buildHreflangAlternates,
   isSupportedWebLocale,
   SUPPORTED_WEB_LOCALES,
 } from '@/i18n/config';
+import { fetchPublicCompany } from '@/lib/settings-api';
 
 export function generateStaticParams(): Array<{ locale: string }> {
   return SUPPORTED_WEB_LOCALES.map((locale) => ({ locale }));
@@ -43,11 +45,14 @@ export default async function LocaleLayout({
     notFound();
   }
 
+  const company = await fetchPublicCompany();
+
   return (
     <html lang={locale}>
       <body>
         <DemoBanner locale={locale} />
         {children}
+        <CompanyFooter locale={locale} company={company} />
       </body>
     </html>
   );

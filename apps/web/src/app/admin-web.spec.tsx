@@ -3,12 +3,24 @@ import { join, resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AdminBookingDetailView } from '@/components/admin/AdminBookingDetailClient';
+import { AdminCompanyView } from '@/components/admin/AdminCompanyClient';
 import { AdminDashboardView } from '@/components/admin/AdminDashboardClient';
 import {
   canSubmitDepartureConfirm,
   DepartureConfirmPanelView,
 } from '@/components/admin/AdminDeparturesClient';
-import type { AdminBookingDetailDto, AdminDashboardDto } from '@/lib/admin-api';
+import {
+  AdminProvidersView,
+  buildProviderDraft,
+  formatMaskedSecret,
+} from '@/components/admin/AdminProvidersClient';
+import { CompanyFooter } from '@/components/CompanyFooter';
+import type {
+  AdminBookingDetailDto,
+  AdminDashboardDto,
+  CompanyProfileDto,
+  PaymentProviderAdminDto,
+} from '@/lib/admin-api';
 
 function collectTsFiles(dir: string): string[] {
   const results: string[] = [];
@@ -250,5 +262,147 @@ describe('Admin console UI (P2-10 AC9)', () => {
       const content = readFileSync(file, 'utf8');
       expect(content).not.toMatch(/\b(window\.)?(alert|confirm)\s*\(/);
     }
+  });
+
+  it('R-1 AC7: CompanyFooter displays placeholder "(Demo)" badge and reflects updated company profile', () => {
+    const placeholderCompany: CompanyProfileDto = {
+      version: 1,
+      legalName: 'Công ty TNHH Du lịch Đảo Ngọc (Demo)',
+      tradeName: 'Dao Ngoc Travel (Demo)',
+      taxCode: '0000000000',
+      businessRegistrationNo: '0000000000',
+      address: 'Phú Quốc, Kiên Giang (Demo)',
+      phone: '+84 297 000 0000',
+      email: 'contact@daongoc.demo.invalid',
+      website: 'https://daongoc.demo.invalid',
+      representativeName: 'Nguyễn Văn A (Demo)',
+      travelLicenceNo: null,
+      ecommerceRegistrationNo: null,
+      isPlaceholder: true,
+      createdBy: 'system:migration',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    };
+
+    const htmlPlaceholder = renderToStaticMarkup(
+      <CompanyFooter locale="vi" company={placeholderCompany} />,
+    );
+    expect(htmlPlaceholder).toContain('Công ty TNHH Du lịch Đảo Ngọc (Demo)');
+    expect(htmlPlaceholder).toContain('0000000000');
+    expect(htmlPlaceholder).toContain('footer-demo-badge');
+
+    const realCompany: CompanyProfileDto = {
+      ...placeholderCompany,
+      version: 2,
+      legalName: 'Phu Quoc Island Adventures LLC',
+      taxCode: '1701999999',
+      address: '120 Tran Hung Dao, Phu Quoc',
+      isPlaceholder: false,
+    };
+    const htmlUpdated = renderToStaticMarkup(<CompanyFooter locale="en" company={realCompany} />);
+    expect(htmlUpdated).toContain('Phu Quoc Island Adventures LLC');
+    expect(htmlUpdated).toContain('1701999999');
+    expect(htmlUpdated).not.toContain('footer-demo-badge');
+  });
+
+  it('R-1 AC7: AdminCompanyView renders field history and AdminProvidersView renders masked write-only secret controls', () => {
+    const profile: CompanyProfileDto = {
+      version: 2,
+      legalName: 'Dao Ngoc Co',
+      tradeName: 'Dao Ngoc',
+      taxCode: '1701888888',
+      businessRegistrationNo: '1701888888',
+      address: 'Phu Quoc',
+      phone: '+84901234567',
+      email: 'ops@example.com',
+      website: 'https://example.com',
+      representativeName: 'Owner',
+      travelLicenceNo: 'GP-01',
+      ecommerceRegistrationNo: null,
+      isPlaceholder: false,
+      createdBy: 'admin:u1',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    };
+
+    const companyHtml = renderToStaticMarkup(
+      <AdminCompanyView
+        locale="en"
+        profile={profile}
+        history={[
+          {
+            version: 2,
+            createdBy: 'admin:u1',
+            createdAt: '2026-11-29T00:00:00.000Z',
+            isPlaceholder: false,
+            changes: [{ field: 'legalName', previous: 'Old Demo Name', current: 'Dao Ngoc Co' }],
+          },
+        ]}
+        form={{
+          legalName: profile.legalName,
+          tradeName: profile.tradeName,
+          taxCode: profile.taxCode,
+          businessRegistrationNo: profile.businessRegistrationNo,
+          address: profile.address,
+          phone: profile.phone,
+          email: profile.email,
+          website: profile.website,
+          representativeName: profile.representativeName,
+          travelLicenceNo: profile.travelLicenceNo ?? '',
+          ecommerceRegistrationNo: '',
+          isPlaceholder: profile.isPlaceholder,
+          reason: '',
+        }}
+        confirmOpen={true}
+        submitting={false}
+        successVersion={null}
+        errorMessage={null}
+        onFieldChange={() => {}}
+        onTogglePlaceholder={() => {}}
+        onRequestSave={() => {}}
+        onConfirmSave={() => {}}
+        onCancelConfirm={() => {}}
+      />,
+    );
+    expect(companyHtml).toContain('Version v2');
+    expect(companyHtml).toContain('Old Demo Name');
+    expect(companyHtml).toContain('Dao Ngoc Co');
+    expect(companyHtml).toContain('Confirm creating company profile version v3');
+
+    const vnpayItem: PaymentProviderAdminDto = {
+      provider: 'vnpay',
+      version: 3,
+      enabled: true,
+      displayOrder: 20,
+      environment: 'sandbox',
+      config: { tmnCode: 'TMN_123', paymentUrl: 'https://sandbox.vnpayment.test/pay' },
+      hasSecret: true,
+      secretLast4: '1a2b',
+      secretKeyId: 'k1',
+      createdBy: 'admin:u1',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    };
+    expect(formatMaskedSecret('1a2b')).toBe('•••• 1a2b');
+
+    const providersHtml = renderToStaticMarkup(
+      <AdminProvidersView
+        locale="en"
+        activeKeyId="k1"
+        items={[vnpayItem]}
+        drafts={{
+          vnpay: { ...buildProviderDraft(vnpayItem), replaceSecretOpen: true },
+        }}
+        confirmProvider={null}
+        submittingProvider={null}
+        savedNotice={null}
+        errorMessage={null}
+        onUpdateDraft={() => {}}
+        onRequestSave={() => {}}
+        onConfirmSave={() => {}}
+        onCancelConfirm={() => {}}
+      />,
+    );
+    expect(providersHtml).toContain('•••• 1a2b');
+    expect(providersHtml).toContain('type="password"');
+    expect(providersHtml).toContain('TMN_123');
+    expect(providersHtml).not.toContain('S3cr3t');
   });
 });

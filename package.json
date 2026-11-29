@@ -17,6 +17,7 @@
     "format:check": "pnpm -r run format:check && prettier --check tools",
     "identity:grant-role": "pnpm --filter @internationalota/db run identity:grant-role",
     "admin:grant": "pnpm build:packages && pnpm --filter @internationalota/api run admin:grant",
+    "settings:rotate-key": "pnpm build:packages && pnpm --filter @internationalota/api run settings:rotate-key",
     "catalog:fixtures": "pnpm --filter @internationalota/db run catalog:fixtures",
     "demo:load": "pnpm build:packages && pnpm --filter @internationalota/api run demo:load",
     "staging:cleanup-test-data": "pnpm build:packages && pnpm --filter @internationalota/api run staging:cleanup-test-data",
