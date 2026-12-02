@@ -11,6 +11,7 @@ export {
   QUEUE_OUTBOX_RELAY,
   QUEUE_PAYMENT_RECONCILIATION,
   QUEUE_REFUND_EXECUTOR,
+  QUEUE_VNPAY_SIM_DELAYED_IPN,
 } from './job-queue.service.js';
 export { MessagingModule } from './messaging.module.js';
 export {
@@ -34,6 +35,8 @@ export {
   type PaymentReconciliationWorkerPort,
   REFUND_EXECUTOR_WORKER_PORT,
   type RefundExecutorWorkerPort,
+  VNPAY_SIM_DELAYED_IPN_WORKER_PORT,
+  type VnpaySimDelayedIpnWorkerPort,
   type WebhookVerificationResult,
   type WebhookVerifier,
 } from './messaging.types.js';

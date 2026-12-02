@@ -67,17 +67,14 @@ export function BookingDetailClient({
 
   const loadState = useCallback(async (): Promise<void> => {
     try {
-      const [sess, res, providers] = await Promise.all([
+      const [sess, res] = await Promise.all([
         fetchBrowserSession(),
         fetch(`/api/bookings/${encodeURIComponent(reference)}`, {
           credentials: 'include',
           cache: 'no-store',
         }),
-        fetchBrowserPublicPaymentProviders(),
       ]);
       setSession(sess);
-      setEnabledProviders(providers);
-      setSelectedProvider((cur) => cur || providers[0]?.provider || '');
       if (res.status === 401) {
         window.location.assign(
           `/${locale}/sign-in?returnTo=${encodeURIComponent(`/${locale}/bookings/${reference}`)}`,
@@ -99,6 +96,11 @@ export function BookingDetailClient({
       const detail = (await res.json()) as BookingDetailDto;
       setBooking(detail);
       setNotFound(false);
+      const providers = await fetchBrowserPublicPaymentProviders(detail.currency);
+      setEnabledProviders(providers);
+      setSelectedProvider((cur) =>
+        providers.some((p) => p.provider === cur) ? cur : (providers[0]?.provider ?? ''),
+      );
     } catch {
       setNotFound(true);
     } finally {
@@ -377,11 +379,15 @@ export function BookingDetailClient({
                   {t(locale, 'demo.booking.providerLabel')}
                 </legend>
                 {enabledProviders.map((prov) => {
+                  const defaultLabel =
+                    prov.provider === 'vnpay'
+                      ? t(locale, 'demo.booking.providerOption.vnpay')
+                      : t(locale, 'demo.booking.providerOption.mock');
                   const rawLabel = prov.config['label'];
                   const labelText =
                     typeof rawLabel === 'string' && rawLabel.trim().length > 0
                       ? rawLabel
-                      : prov.provider.toUpperCase();
+                      : defaultLabel;
                   return (
                     <label key={prov.provider} className="adminCheckRow">
                       <input

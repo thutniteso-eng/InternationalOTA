@@ -1051,14 +1051,21 @@ export class RefundService
           `${provider.provider}.refund`,
         );
 
-        // Tx2: record providerRefundRef if not already set (or callback hasn't finalised it concurrently)
+        // Tx2: record providerRefundRef and immediately finalize if provider confirmed synchronously (e.g. VNPay API)
         await this.db.transaction(async (tx) => {
           const [locked] = await tx
             .select()
             .from(paymentsRefunds)
             .where(eq(paymentsRefunds.id, claimed.refund.id))
             .for('update');
-          if (!locked || locked.status !== 'processing' || locked.providerRefundRef !== null) {
+          if (!locked || locked.status !== 'processing') {
+            return;
+          }
+          if (providerResult.immediateOutcome === 'succeeded') {
+            await this.finalizeRefundSucceededInTx(tx, locked, providerResult.providerRefundRef);
+            return;
+          }
+          if (locked.providerRefundRef !== null) {
             return;
           }
           await tx
@@ -1245,15 +1252,26 @@ export class RefundService
       return 'noop';
     }
 
+    return this.finalizeRefundSucceededInTx(tx, refund, verification.providerRefundRef);
+  }
+
+  private async finalizeRefundSucceededInTx(
+    tx: DatabaseTransaction,
+    refund: RefundRow,
+    providerRefundRef: string,
+  ): Promise<'processed' | 'noop'> {
+    if (refund.status !== 'processing') {
+      return 'noop';
+    }
+
+    const refundCurrency = refund.currency.trim() as CurrencyCode;
     const [updated] = await tx
       .update(paymentsRefunds)
       .set({
         status: 'succeeded',
         lastError: null,
         completedAt: sql`now()`,
-        ...(refund.providerRefundRef === null
-          ? { providerRefundRef: verification.providerRefundRef }
-          : {}),
+        ...(refund.providerRefundRef === null ? { providerRefundRef } : {}),
         version: refund.version + 1,
         updatedAt: sql`now()`,
       })
@@ -1290,13 +1308,13 @@ export class RefundService
           accountId: refundsPayableAccount.id,
           side: 'debit',
           amount: amountMoney,
-          memo: verification.providerRefundRef,
+          memo: providerRefundRef,
         },
         {
           accountId: clearingAccount.id,
           side: 'credit',
           amount: amountMoney,
-          memo: verification.providerRefundRef,
+          memo: providerRefundRef,
         },
       ],
     });
@@ -1310,7 +1328,7 @@ export class RefundService
         bookingId: refund.bookingId,
         paymentAttemptId: refund.paymentAttemptId,
         provider: refund.provider,
-        providerRefundRef: verification.providerRefundRef,
+        providerRefundRef,
         amountMinor: refund.amountMinor.toString(),
         currency: refundCurrency,
       },

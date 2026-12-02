@@ -2,6 +2,7 @@ export {
   decryptSecretAes256Gcm,
   encryptSecretAes256Gcm,
   extractSecretLast4,
+  MIN_PROVIDER_SECRET_LENGTH,
   resolveSettingsKeyRing,
   SETTINGS_AUTH_TAG_BYTES,
   SETTINGS_CRYPTO_ALGO,

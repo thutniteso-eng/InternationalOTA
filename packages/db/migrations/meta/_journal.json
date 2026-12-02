@@ -176,6 +176,13 @@
       "when": 1795907833735,
       "tag": "0024_settings_immutability_and_seed",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796226546361,
+      "tag": "0025_great_mystique",
+      "breakpoints": true
     }
   ]
 }

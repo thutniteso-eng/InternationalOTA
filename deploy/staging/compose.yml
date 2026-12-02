@@ -52,6 +52,7 @@ services:
       DEFAULT_LOCALE: vi
       PAYMENT_DEFAULT_PROVIDER: mock
       MOCK_PSP_CALLBACK_URL: 'http://api:4000/webhooks/mock-psp'
+      VNPAY_SIM_IPN_URL: 'http://127.0.0.1:4000/webhooks/vnpay/ipn'
       SMTP_HOST: mailpit
       SMTP_PORT: '1025'
       SMTP_SECURE: 'false'

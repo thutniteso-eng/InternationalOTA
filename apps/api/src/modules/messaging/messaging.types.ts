@@ -108,6 +108,12 @@ export interface MockPspDelayedCallbackWorkerPort {
   deliverDelayedCallback(payload: Record<string, unknown>): Promise<void>;
 }
 
+export const VNPAY_SIM_DELAYED_IPN_WORKER_PORT = 'VNPAY_SIM_DELAYED_IPN_WORKER_PORT';
+
+export interface VnpaySimDelayedIpnWorkerPort {
+  deliverDelayedIpn(payload: Record<string, unknown>): Promise<void>;
+}
+
 export const REFUND_EXECUTOR_WORKER_PORT = 'REFUND_EXECUTOR_WORKER_PORT';
 
 export interface RefundExecutorWorkerPort {

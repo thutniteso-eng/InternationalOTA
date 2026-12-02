@@ -7,15 +7,22 @@ export const dynamic = 'force-dynamic';
 
 export default async function BookingReturnPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string; reference: string }>;
+  searchParams: Promise<{ vnp_ResponseCode?: string; vnp_TransactionStatus?: string }>;
 }): Promise<React.JSX.Element> {
-  const { locale, reference } = await params;
+  const [{ locale, reference }, resolvedSearch] = await Promise.all([params, searchParams]);
   if (!isSupportedWebLocale(locale)) {
     notFound();
   }
 
   const encodedRef = encodeURIComponent(reference);
+  const vnpResponseCode =
+    typeof resolvedSearch?.vnp_ResponseCode === 'string'
+      ? resolvedSearch.vnp_ResponseCode.trim()
+      : undefined;
+
   return (
     <>
       <SiteHeader
@@ -26,7 +33,11 @@ export default async function BookingReturnPage({
         }}
       />
       <main className="pageMain">
-        <ReturnStatusClient locale={locale} reference={reference} />
+        <ReturnStatusClient
+          locale={locale}
+          reference={reference}
+          vnpResponseCode={vnpResponseCode}
+        />
       </main>
     </>
   );

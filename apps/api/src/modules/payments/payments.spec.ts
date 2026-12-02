@@ -25,10 +25,8 @@ import {
 } from '../booking/index.js';
 import type { AdminCatalogProductDto } from '../catalog/index.js';
 import { LedgerService } from '../finance/index.js';
-import { AuthGuard, EMAIL_SENDER } from '../identity/index.js';
 import { type GenerateDeparturesResult } from '../inventory/index.js';
 import { InboxService } from '../messaging/index.js';
-import { EMAIL_TRANSPORT } from '../notifications/index.js';
 import { type PublicQuoteResponse } from '../pricing/index.js';
 import type { SupplierRecord } from '../supply/index.js';
 import { MockPaymentProvider } from './mock-payment.provider.js';
@@ -1000,20 +998,26 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
     });
     let prodApp: INestApplication | undefined;
     try {
+      vi.resetModules();
+      const { AppModule: ProdAppModule } = await import('../../app.module.js');
+      const { configureApp: configureProdApp } = await import('../../app.setup.js');
+      const { AuthGuard: ProdAuthGuard, EMAIL_SENDER: PROD_EMAIL_SENDER } =
+        await import('../identity/index.js');
+      const { EMAIL_TRANSPORT: PROD_EMAIL_TRANSPORT } = await import('../notifications/index.js');
       const prodModule = await Test.createTestingModule({
-        imports: [AppModule],
+        imports: [ProdAppModule],
       })
-        .overrideProvider(EMAIL_SENDER)
+        .overrideProvider(PROD_EMAIL_SENDER)
         .useValue({
           sendVerificationEmail: () => Promise.resolve(),
           sendResetPasswordEmail: () => Promise.resolve(),
         })
-        .overrideProvider(EMAIL_TRANSPORT)
+        .overrideProvider(PROD_EMAIL_TRANSPORT)
         .useValue({
           isLogTransport: false,
           send: () => Promise.resolve({ messageId: 'prod-stub' }),
         })
-        .overrideGuard(AuthGuard)
+        .overrideGuard(ProdAuthGuard)
         .useValue({
           canActivate: (ctx: ExecutionContext) => {
             const req = ctx.switchToHttp().getRequest<{ principal?: unknown }>();
@@ -1030,7 +1034,7 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
         })
         .compile();
       prodApp = prodModule.createNestApplication({ bodyParser: false });
-      configureApp(prodApp);
+      configureProdApp(prodApp);
       await prodApp.init();
       await prodApp.listen(0);
       const prodUrl = await prodApp.getUrl();
