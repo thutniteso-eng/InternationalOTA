@@ -206,6 +206,110 @@ export const paymentsMockPspRefunds = paymentsSchema.table(
   ],
 );
 
+export const paymentsVnpayTransactions = paymentsSchema.table(
+  'vnpay_transactions',
+  {
+    id: id('id'),
+    attemptId: uuid('attempt_id').notNull(),
+    vnpTxnRef: text('vnp_txn_ref').notNull(),
+    bookingReference: text('booking_reference').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    currency: char('currency', { length: 3 })
+      .notNull()
+      .references(() => currencies.code),
+    vnpCreateDate: text('vnp_create_date').notNull(),
+    vnpExpireDate: text('vnp_expire_date').notNull(),
+    vnpOrderInfo: text('vnp_order_info').notNull(),
+    lastTransactionNo: text('last_transaction_no'),
+    lastPayDate: text('last_pay_date'),
+    lastResponseCode: text('last_response_code'),
+    lastTransactionStatus: text('last_transaction_status'),
+    lastQuerydrAt: timestamp('last_querydr_at', { withTimezone: true, mode: 'date' }),
+    lastQuerydrPayload: jsonb('last_querydr_payload').$type<Record<string, unknown>>(),
+    ...timestamps(),
+  },
+  (table) => [
+    unique('vnpay_transactions_attempt_unique').on(table.attemptId),
+    unique('vnpay_transactions_txn_ref_unique').on(table.vnpTxnRef),
+    check('vnpay_transactions_amount_positive', sql`amount_minor > 0`),
+    check('vnpay_transactions_currency_vnd', sql`TRIM(currency) = 'VND'`),
+  ],
+);
+
+export const paymentsVnpayRefundRequests = paymentsSchema.table(
+  'vnpay_refund_requests',
+  {
+    refundId: uuid('refund_id').primaryKey(),
+    vnpRequestId: text('vnp_request_id').notNull(),
+    vnpTxnRef: text('vnp_txn_ref').notNull(),
+    requestPayload: jsonb('request_payload').$type<Record<string, unknown>>().notNull(),
+    responsePayload: jsonb('response_payload').$type<Record<string, unknown>>(),
+    providerRefundRef: text('provider_refund_ref'),
+    status: text('status').notNull().default('pending'),
+    ...timestamps(),
+  },
+  (table) => [
+    unique('vnpay_refund_requests_request_id_unique').on(table.vnpRequestId),
+    index('vnpay_refund_requests_txn_ref_idx').on(table.vnpTxnRef),
+    check('vnpay_refund_requests_status_check', sql`status IN ('pending', 'succeeded', 'failed')`),
+  ],
+);
+
+export const paymentsVnpaySimTransactions = paymentsSchema.table(
+  'vnpay_sim_transactions',
+  {
+    id: id('id'),
+    vnpTxnRef: text('vnp_txn_ref').notNull(),
+    vnpTmnCode: text('vnp_tmn_code').notNull(),
+    vnpAmount: bigint('vnp_amount', { mode: 'bigint' }).notNull(),
+    vnpCurrCode: text('vnp_curr_code').notNull().default('VND'),
+    vnpOrderInfo: text('vnp_order_info').notNull(),
+    vnpOrderType: text('vnp_order_type').notNull(),
+    vnpLocale: text('vnp_locale').notNull(),
+    vnpReturnUrl: text('vnp_return_url').notNull(),
+    vnpIpAddr: text('vnp_ip_addr').notNull(),
+    vnpCreateDate: text('vnp_create_date').notNull(),
+    vnpExpireDate: text('vnp_expire_date').notNull(),
+    bankCode: text('bank_code').notNull().default('NCB'),
+    vnpTransactionNo: text('vnp_transaction_no'),
+    vnpPayDate: text('vnp_pay_date'),
+    vnpResponseCode: text('vnp_response_code'),
+    vnpTransactionStatus: text('vnp_transaction_status'),
+    ipnAttempts: integer('ipn_attempts').notNull().default(0),
+    lastIpnRspCode: text('last_ipn_rsp_code'),
+    ...timestamps(),
+  },
+  (table) => [
+    unique('vnpay_sim_transactions_txn_ref_unique').on(table.vnpTxnRef),
+    check('vnpay_sim_transactions_amount_positive', sql`vnp_amount > 0`),
+    check('vnpay_sim_transactions_ipn_attempts_non_negative', sql`ipn_attempts >= 0`),
+  ],
+);
+
+export const paymentsVnpaySimRefunds = paymentsSchema.table(
+  'vnpay_sim_refunds',
+  {
+    id: id('id'),
+    vnpRequestId: text('vnp_request_id').notNull(),
+    vnpTxnRef: text('vnp_txn_ref').notNull(),
+    vnpTransactionType: text('vnp_transaction_type').notNull(),
+    vnpAmount: bigint('vnp_amount', { mode: 'bigint' }).notNull(),
+    vnpTransactionNo: text('vnp_transaction_no').notNull(),
+    vnpCreateBy: text('vnp_create_by').notNull(),
+    vnpCreateDate: text('vnp_create_date').notNull(),
+    vnpResponseId: text('vnp_response_id').notNull(),
+    vnpResponseCode: text('vnp_response_code').notNull(),
+    vnpTransactionStatus: text('vnp_transaction_status').notNull(),
+    vnpPayDate: text('vnp_pay_date').notNull(),
+    ...timestamps(),
+  },
+  (table) => [
+    unique('vnpay_sim_refunds_request_id_unique').on(table.vnpRequestId),
+    index('vnpay_sim_refunds_txn_ref_idx').on(table.vnpTxnRef),
+    check('vnpay_sim_refunds_amount_positive', sql`vnp_amount > 0`),
+  ],
+);
+
 export type PaymentAttemptRow = typeof paymentsPaymentAttempts.$inferSelect;
 export type NewPaymentAttemptRow = typeof paymentsPaymentAttempts.$inferInsert;
 export type MockPspTransactionRow = typeof paymentsMockPspTransactions.$inferSelect;
@@ -214,3 +318,11 @@ export type RefundRow = typeof paymentsRefunds.$inferSelect;
 export type NewRefundRow = typeof paymentsRefunds.$inferInsert;
 export type MockPspRefundRow = typeof paymentsMockPspRefunds.$inferSelect;
 export type NewMockPspRefundRow = typeof paymentsMockPspRefunds.$inferInsert;
+export type VnpayTransactionRow = typeof paymentsVnpayTransactions.$inferSelect;
+export type NewVnpayTransactionRow = typeof paymentsVnpayTransactions.$inferInsert;
+export type VnpayRefundRequestRow = typeof paymentsVnpayRefundRequests.$inferSelect;
+export type NewVnpayRefundRequestRow = typeof paymentsVnpayRefundRequests.$inferInsert;
+export type VnpaySimTransactionRow = typeof paymentsVnpaySimTransactions.$inferSelect;
+export type NewVnpaySimTransactionRow = typeof paymentsVnpaySimTransactions.$inferInsert;
+export type VnpaySimRefundRow = typeof paymentsVnpaySimRefunds.$inferSelect;
+export type NewVnpaySimRefundRow = typeof paymentsVnpaySimRefunds.$inferInsert;

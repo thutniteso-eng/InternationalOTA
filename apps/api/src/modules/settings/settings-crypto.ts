@@ -5,6 +5,7 @@ export const SETTINGS_CRYPTO_ALGO = 'aes-256-gcm';
 export const SETTINGS_IV_BYTES = 12;
 export const SETTINGS_AUTH_TAG_BYTES = 16;
 export const SETTINGS_KEY_BYTES = 32;
+export const MIN_PROVIDER_SECRET_LENGTH = 16;
 
 const PROCESS_FALLBACK_KEY_ID = 'dev-ephemeral-k1';
 let cachedProcessFallbackKey: Buffer | null = null;
@@ -53,7 +54,7 @@ export function resolveSettingsKeyRing(options?: {
   const activeKeyId = env['SETTINGS_ACTIVE_KEY_ID']?.trim();
 
   if (!rawMap) {
-    if (appEnv === 'production') {
+    if (appEnv === 'production' || appEnv === 'staging') {
       throw new Error(
         `Refusing to start in ${appEnv} (APP_ENV=${appEnv}): SETTINGS_ENCRYPTION_KEYS and SETTINGS_ACTIVE_KEY_ID are required (JSON map of keyId -> base64 32-byte keys).`,
       );
@@ -169,6 +170,10 @@ export function decryptSecretAes256Gcm(payload: Buffer, key: Buffer, aad?: strin
   return plaintextBuf.toString('utf8');
 }
 
-export function extractSecretLast4(secret: string): string {
-  return secret.length <= 4 ? secret : secret.slice(-4);
+export function extractSecretLast4(secret: string): string | null {
+  const trimmed = secret.trim();
+  if (trimmed.length < MIN_PROVIDER_SECRET_LENGTH) {
+    return null;
+  }
+  return trimmed.slice(-4);
 }

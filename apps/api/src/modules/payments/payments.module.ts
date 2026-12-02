@@ -26,7 +26,9 @@ import { PaymentsController } from './payments.controller.js';
 import { PaymentsService } from './payments.service.js';
 import { RefundAdminController } from './refund-admin.controller.js';
 import { RefundService } from './refund.service.js';
-import { VnpayStubPaymentProvider } from './vnpay-stub.provider.js';
+import { VnpayIpnController } from './vnpay-ipn.controller.js';
+import { VnpayPaymentProvider } from './vnpay-payment.provider.js';
+import { VnpayReturnController } from './vnpay-return.controller.js';
 
 @Module({
   imports: [
@@ -37,11 +39,17 @@ import { VnpayStubPaymentProvider } from './vnpay-stub.provider.js';
     MessagingModule,
     SettingsModule,
   ],
-  controllers: [PaymentsController, MockPspController, RefundAdminController],
+  controllers: [
+    PaymentsController,
+    MockPspController,
+    RefundAdminController,
+    VnpayIpnController,
+    VnpayReturnController,
+  ],
   providers: [
     PaymentProviderRegistry,
     MockPaymentProvider,
-    VnpayStubPaymentProvider,
+    VnpayPaymentProvider,
     RefundService,
     PaymentsService,
     {
@@ -82,6 +90,7 @@ import { VnpayStubPaymentProvider } from './vnpay-stub.provider.js';
     RefundService,
     PaymentProviderRegistry,
     MockPaymentProvider,
+    VnpayPaymentProvider,
     BOOKING_PAYMENT_SUMMARY_PORT,
     CONFIRMED_BOOKING_CANCELLATION_PORT,
     PAYMENT_RECONCILIATION_WORKER_PORT,

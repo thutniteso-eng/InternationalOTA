@@ -2,14 +2,18 @@ import {
   and,
   type DatabaseClient,
   type DatabaseTransaction,
+  bookingBookings,
+  catalogProductTranslations,
   desc,
   eq,
   type InboxMessage,
+  inboxMessages,
   lte,
   type PaymentAttemptRow,
   paymentsMockPspTransactions,
   paymentsPaymentAttempts,
   paymentsRefunds,
+  paymentsVnpayTransactions,
   sql,
 } from '@internationalota/db';
 import { type CurrencyCode, createMoney } from '@internationalota/money';
@@ -23,7 +27,7 @@ import {
   type OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { FaultInjector } from '../../common/fault-injection/index.js';
+import { FaultInjector, SimulatedCrash } from '../../common/fault-injection/index.js';
 import { DRIZZLE_DB } from '../../database/database.module.js';
 import {
   type BookingAdminPaymentPort,
@@ -63,7 +67,17 @@ import {
   type RefundVerificationResult,
 } from './payments.types.js';
 import { RefundService } from './refund.service.js';
-import { VnpayStubPaymentProvider } from './vnpay-stub.provider.js';
+import { buildVnpayHashData, flattenExpressQuery, toVnpayAmount } from './vnpay-crypto.js';
+import { VnpayPaymentProvider } from './vnpay-payment.provider.js';
+
+export interface VnpayIpnResponseDto {
+  readonly RspCode: '00' | '01' | '02' | '04' | '97' | '99';
+  readonly Message: string;
+}
+
+export type VnpayReturnVerifyResult =
+  | { readonly ok: true; readonly redirectUrl: string }
+  | { readonly ok: false; readonly locale: string };
 
 const MAX_ATTEMPTS_PER_BOOKING = 3;
 const CHECKOUT_TIMEOUT_MS = 10_000;
@@ -229,7 +243,7 @@ export class PaymentsService
     private readonly registry: PaymentProviderRegistry,
     private readonly mockProvider: MockPaymentProvider,
     private readonly refundService: RefundService,
-    @Optional() private readonly vnpayStubProvider?: VnpayStubPaymentProvider,
+    @Optional() private readonly vnpayProvider?: VnpayPaymentProvider,
     @Optional() private readonly settingsService?: SettingsService,
     @Optional() private readonly jobQueueService?: JobQueueService,
     @Optional() @Inject(FaultInjector) private readonly faultInjector?: FaultInjector,
@@ -242,8 +256,11 @@ export class PaymentsService
 
   syncProviderRegistrations(): void {
     const appEnv = resolveAppEnv();
-    if (this.vnpayStubProvider) {
-      this.registry.register(this.vnpayStubProvider);
+    if (this.vnpayProvider) {
+      this.registry.register(this.vnpayProvider);
+      this.inboxService.registerHandler(this.vnpayProvider.provider, async (msg, tx) => {
+        await this.handleProviderInboxMessage(msg, tx);
+      });
     }
     if (this.mockProvider.isAvailable()) {
       this.registry.register(this.mockProvider);
@@ -269,22 +286,54 @@ export class PaymentsService
     }
   }
 
+  private async resolveTourTitle(
+    productId: string,
+    preferredLocale: string,
+  ): Promise<string | null> {
+    const rows = await this.db
+      .select({
+        locale: catalogProductTranslations.locale,
+        title: catalogProductTranslations.title,
+      })
+      .from(catalogProductTranslations)
+      .where(eq(catalogProductTranslations.productId, productId));
+    if (rows.length === 0) {
+      return null;
+    }
+    const preferred = rows.find((r) => r.locale === preferredLocale) ?? rows[0];
+    return preferred?.title ?? null;
+  }
+
   async initiateCheckout(
     rawReference: string,
     customerUserId: string,
     input?: InitiateCheckoutRequestDto,
+    clientIp?: string,
   ): Promise<InitiateCheckoutResponseDto> {
     const requestedProvider = input?.provider?.trim();
     const isProd = resolveAppEnv() === 'production';
 
+    const [bookingCurrencyRow] = await this.db
+      .select({ currency: bookingBookings.currency })
+      .from(bookingBookings)
+      .where(eq(bookingBookings.reference, rawReference.trim().toUpperCase()))
+      .limit(1);
+    const bookingCurrency = bookingCurrencyRow?.currency.trim();
+
     let selectedProviderName: string;
     if (this.settingsService) {
-      const enabledProviders = await this.settingsService.getEnabledPaymentProviders();
-      if (enabledProviders.length === 0) {
+      const allEnabled = await this.settingsService.getEnabledPaymentProviders();
+      const eligibleProviders = bookingCurrency
+        ? allEnabled.filter((p) => p.provider !== 'vnpay' || bookingCurrency === 'VND')
+        : allEnabled;
+      if (eligibleProviders.length === 0) {
         throw paymentNoProviderException();
       }
-      if (enabledProviders.length === 1) {
-        const onlyProvider = enabledProviders[0]!.provider;
+      if (requestedProvider === 'vnpay' && bookingCurrency && bookingCurrency !== 'VND') {
+        throw paymentInvalidProviderException(requestedProvider);
+      }
+      if (eligibleProviders.length === 1) {
+        const onlyProvider = eligibleProviders[0]!.provider;
         if (requestedProvider && requestedProvider !== onlyProvider) {
           throw paymentInvalidProviderException(requestedProvider);
         }
@@ -293,7 +342,7 @@ export class PaymentsService
         if (!requestedProvider) {
           throw paymentProviderRequiredException();
         }
-        if (!enabledProviders.some((p) => p.provider === requestedProvider)) {
+        if (!eligibleProviders.some((p) => p.provider === requestedProvider)) {
           throw paymentInvalidProviderException(requestedProvider);
         }
         selectedProviderName = requestedProvider;
@@ -371,6 +420,11 @@ export class PaymentsService
 
     this.faultInjector?.maybeFail('checkout.after_tx1');
 
+    const tourTitle = await this.resolveTourTitle(
+      tx1Result.booking.productId,
+      tx1Result.booking.contactLocale,
+    );
+
     // External provider call OUTSIDE any DB transaction (10s timeout)
     let checkoutOutput: { providerRef: string; redirectUrl: string };
     try {
@@ -382,6 +436,10 @@ export class PaymentsService
           currency: tx1Result.attempt.currency.trim(),
           locale: tx1Result.booking.contactLocale,
           returnUrl: tx1Result.returnUrl,
+          ...(clientIp ? { clientIp } : {}),
+          holdExpiresAt: new Date(tx1Result.booking.holdExpiresAt),
+          createdAt: tx1Result.attempt.createdAt,
+          ...(tourTitle ? { tourTitle } : {}),
         }),
         CHECKOUT_TIMEOUT_MS,
         `${provider.provider}.createCheckout`,
@@ -516,6 +574,313 @@ export class PaymentsService
 
     const verification = parseVerificationPayload(message);
     await this.processVerifiedOutcomeByProviderRef(tx, message.provider, verification, 'webhook');
+  }
+
+  /**
+   * Handles VNPay IPN server-to-server callback (`GET /webhooks/vnpay/ipn`).
+   * Preserves inbox deduplication, exact VNPay `RspCode` mapping, and zero-leak fault tolerance.
+   */
+  async handleVnpayIpn(rawQuery: Readonly<Record<string, unknown>>): Promise<VnpayIpnResponseDto> {
+    const query = flattenExpressQuery(rawQuery);
+    if (!query || !this.vnpayProvider) {
+      return { RspCode: '97', Message: 'Invalid signature' };
+    }
+
+    let sigOk = false;
+    try {
+      sigOk = await this.vnpayProvider.verifyQuerySignature(query);
+    } catch {
+      return { RspCode: '97', Message: 'Invalid signature' };
+    }
+    if (!sigOk) {
+      return { RspCode: '97', Message: 'Invalid signature' };
+    }
+
+    const fields = this.vnpayProvider.parseVerifiedIpnFields(query);
+    if (!fields) {
+      return { RspCode: '97', Message: 'Invalid signature' };
+    }
+
+    try {
+      let [attempt] = await this.db
+        .select()
+        .from(paymentsPaymentAttempts)
+        .where(
+          and(
+            eq(paymentsPaymentAttempts.provider, 'vnpay'),
+            eq(paymentsPaymentAttempts.providerRef, fields.vnpTxnRef),
+          ),
+        )
+        .limit(1);
+
+      if (!attempt) {
+        const [vnpTx] = await this.db
+          .select()
+          .from(paymentsVnpayTransactions)
+          .where(eq(paymentsVnpayTransactions.vnpTxnRef, fields.vnpTxnRef))
+          .limit(1);
+        if (vnpTx) {
+          const [byId] = await this.db
+            .select()
+            .from(paymentsPaymentAttempts)
+            .where(eq(paymentsPaymentAttempts.id, vnpTx.attemptId))
+            .limit(1);
+          attempt = byId;
+        }
+      }
+
+      if (!attempt) {
+        return { RspCode: '01', Message: 'Order not found' };
+      }
+
+      const attemptCurrency = attempt.currency.trim();
+      const expectedVnpAmount =
+        attemptCurrency === 'VND' ? toVnpayAmount(attempt.amountMinor, 'VND') : -1n;
+      const amountMatches = attemptCurrency === 'VND' && fields.vnpAmount === expectedVnpAmount;
+
+      if (
+        (attempt.status === 'succeeded' || attempt.status === 'refund_required') &&
+        amountMatches
+      ) {
+        return { RspCode: '02', Message: 'Order already confirmed' };
+      }
+      if (
+        attempt.status === 'failed' &&
+        attempt.failureReason === 'amount_mismatch' &&
+        !amountMatches
+      ) {
+        return { RspCode: '04', Message: 'Invalid amount' };
+      }
+      if (
+        attempt.status === 'failed' &&
+        attempt.failureReason !== 'amount_mismatch' &&
+        amountMatches
+      ) {
+        return { RspCode: '00', Message: 'Confirm Success' };
+      }
+
+      const effectiveMinor =
+        fields.vnpAmount % 100n === 0n ? fields.vnpAmount / 100n : fields.vnpAmount;
+      const effectiveCurrency = amountMatches ? 'VND' : 'USD';
+      const occurredAt = new Date().toISOString();
+
+      await this.inboxService.receiveCanonicalizedWebhook({
+        provider: 'vnpay',
+        providerEventId: fields.dedupeKey,
+        rawBody: buildVnpayHashData(query),
+        payload: {
+          eventId: fields.dedupeKey,
+          providerRef: fields.vnpTxnRef,
+          outcome: fields.outcome,
+          amountMinor:
+            attemptCurrency === 'VND' && fields.vnpAmount % 100n !== 0n
+              ? (attempt.amountMinor + 1n).toString()
+              : effectiveMinor.toString(),
+          currency: fields.vnpAmount % 100n === 0n ? 'VND' : effectiveCurrency,
+          occurredAt,
+          vnpResponseCode: fields.vnpResponseCode,
+          vnpTransactionStatus: fields.vnpTransactionStatus,
+          vnpTransactionNo: fields.vnpTransactionNo,
+          vnpPayDate: fields.vnpPayDate,
+          query,
+        },
+      });
+
+      await this.vnpayProvider.recordIpnObservation(fields);
+
+      if (attempt.providerRef === null) {
+        return { RspCode: '99', Message: 'Order pending confirmation' };
+      }
+
+      const verification: PaymentVerificationResult = {
+        eventId: fields.dedupeKey,
+        providerRef: fields.vnpTxnRef,
+        outcome: fields.outcome,
+        amountMinor:
+          attemptCurrency === 'VND' && fields.vnpAmount % 100n !== 0n
+            ? attempt.amountMinor + 1n
+            : effectiveMinor,
+        currency: 'VND',
+        occurredAt,
+      };
+
+      const rspCode = await this.db.transaction(async (tx) => {
+        const [inboxRow] = await tx
+          .select()
+          .from(inboxMessages)
+          .where(
+            and(
+              eq(inboxMessages.provider, 'vnpay'),
+              eq(inboxMessages.providerEventId, fields.dedupeKey),
+            ),
+          )
+          .for('update');
+
+        if (inboxRow?.processedAt !== null && inboxRow?.processedAt !== undefined) {
+          const [freshAttempt] = await tx
+            .select()
+            .from(paymentsPaymentAttempts)
+            .where(eq(paymentsPaymentAttempts.id, attempt.id))
+            .limit(1);
+          if (freshAttempt?.status === 'succeeded' || freshAttempt?.status === 'refund_required') {
+            return '02' as const;
+          }
+          if (freshAttempt?.failureReason === 'amount_mismatch') {
+            return '04' as const;
+          }
+          return '00' as const;
+        }
+
+        const outcome = await this.processVerifiedOutcomeByProviderRef(
+          tx,
+          'vnpay',
+          verification,
+          'webhook',
+        );
+
+        await tx
+          .update(inboxMessages)
+          .set({
+            processedAt: sql`now()`,
+            lastError: null,
+          })
+          .where(
+            and(
+              eq(inboxMessages.provider, 'vnpay'),
+              eq(inboxMessages.providerEventId, fields.dedupeKey),
+            ),
+          );
+
+        if (!amountMatches) {
+          return '04' as const;
+        }
+        if (outcome === 'noop') {
+          const [freshAttempt] = await tx
+            .select()
+            .from(paymentsPaymentAttempts)
+            .where(eq(paymentsPaymentAttempts.id, attempt.id))
+            .limit(1);
+          if (freshAttempt?.status === 'succeeded' || freshAttempt?.status === 'refund_required') {
+            return '02' as const;
+          }
+        }
+        return '00' as const;
+      });
+
+      this.jobQueueService?.triggerOutboxRelayAsync();
+
+      if (rspCode === '02') {
+        return { RspCode: '02', Message: 'Order already confirmed' };
+      }
+      if (rspCode === '04') {
+        return { RspCode: '04', Message: 'Invalid amount' };
+      }
+      return { RspCode: '00', Message: 'Confirm Success' };
+    } catch (err: unknown) {
+      if (err instanceof SimulatedCrash) {
+        if (err.faultPoint === 'webhook.after_inbox_insert_before_handler') {
+          throw err;
+        }
+        return { RspCode: '99', Message: 'Unknown error' };
+      }
+      this.logger.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'vnpay_ipn_processing_error',
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+      return { RspCode: '99', Message: 'Unknown error' };
+    }
+  }
+
+  /**
+   * Verifies VNPay browser return parameters (read-only/display only, never mutates state).
+   */
+  async verifyVnpayReturnRedirect(
+    rawQuery: Readonly<Record<string, unknown>>,
+    fallbackLocale: string,
+  ): Promise<VnpayReturnVerifyResult> {
+    const query = flattenExpressQuery(rawQuery);
+    if (!query || !this.vnpayProvider) {
+      return { ok: false, locale: fallbackLocale };
+    }
+
+    const sigOk = await this.vnpayProvider.verifyQuerySignature(query).catch(() => false);
+    if (!sigOk) {
+      return { ok: false, locale: fallbackLocale };
+    }
+
+    const vnpTxnRef = (query['vnp_TxnRef'] ?? '').trim();
+    if (!vnpTxnRef) {
+      return { ok: false, locale: fallbackLocale };
+    }
+
+    const [vnpTx] = await this.db
+      .select({
+        bookingReference: paymentsVnpayTransactions.bookingReference,
+        attemptId: paymentsVnpayTransactions.attemptId,
+      })
+      .from(paymentsVnpayTransactions)
+      .where(eq(paymentsVnpayTransactions.vnpTxnRef, vnpTxnRef))
+      .limit(1);
+
+    let bookingRef = vnpTx?.bookingReference ?? '';
+    let locale = fallbackLocale;
+
+    if (bookingRef) {
+      const [bookingRow] = await this.db
+        .select({ contactLocale: bookingBookings.contactLocale })
+        .from(bookingBookings)
+        .where(eq(bookingBookings.reference, bookingRef))
+        .limit(1);
+      if (bookingRow?.contactLocale) {
+        locale = bookingRow.contactLocale.startsWith('en') ? 'en' : 'vi';
+      }
+    } else {
+      const [attemptRow] = await this.db
+        .select({ bookingId: paymentsPaymentAttempts.bookingId })
+        .from(paymentsPaymentAttempts)
+        .where(
+          and(
+            eq(paymentsPaymentAttempts.provider, 'vnpay'),
+            eq(paymentsPaymentAttempts.providerRef, vnpTxnRef),
+          ),
+        )
+        .limit(1);
+      if (attemptRow) {
+        const [bookingRow] = await this.db
+          .select({
+            reference: bookingBookings.reference,
+            contactLocale: bookingBookings.contactLocale,
+          })
+          .from(bookingBookings)
+          .where(eq(bookingBookings.id, attemptRow.bookingId))
+          .limit(1);
+        if (bookingRow) {
+          bookingRef = bookingRow.reference;
+          locale = bookingRow.contactLocale.startsWith('en') ? 'en' : 'vi';
+        }
+      }
+    }
+
+    if (!bookingRef) {
+      return { ok: false, locale: fallbackLocale };
+    }
+
+    const params = new URLSearchParams();
+    if (query['vnp_ResponseCode']) {
+      params.set('vnp_ResponseCode', query['vnp_ResponseCode']);
+    }
+    if (query['vnp_TransactionStatus']) {
+      params.set('vnp_TransactionStatus', query['vnp_TransactionStatus']);
+    }
+
+    const suffix = params.toString();
+    const path = `/${locale}/bookings/${encodeURIComponent(bookingRef)}/return${suffix ? `?${suffix}` : ''}`;
+    const publicWebBase = process.env['PUBLIC_WEB_BASE_URL']?.trim();
+    const redirectUrl = publicWebBase ? `${publicWebBase.replace(/\/$/, '')}${path}` : path;
+    return { ok: true, redirectUrl };
   }
 
   async processVerifiedOutcomeByProviderRef(
@@ -1320,7 +1685,7 @@ export class PaymentsService
       }
     }
 
-    // Check 3: Mock PSP settlement <-> payment attempts
+    // Check 3: Provider-agnostic PSP settlement <-> payment attempts
     const mockTxByAttemptId = new Map(mockTxs.map((tx) => [tx.attemptId, tx]));
     for (const tx of mockTxs) {
       if (tx.status !== 'succeeded') {
@@ -1365,33 +1730,138 @@ export class PaymentsService
       }
     }
 
+    const vnpayTxs = await this.db.select().from(paymentsVnpayTransactions);
+
+    // Ensure VNPay attempts needing authoritative verification have a stored querydr result
+    if (this.vnpayProvider) {
+      for (const vnpTx of vnpayTxs) {
+        const querydr = vnpTx.lastQuerydrPayload;
+        const alreadyQueryDrSettled =
+          querydr &&
+          querydr['vnp_ResponseCode'] === '00' &&
+          querydr['vnp_TransactionStatus'] === '00';
+        if (alreadyQueryDrSettled) {
+          continue;
+        }
+        const attempt = attemptsById.get(vnpTx.attemptId);
+        const attemptSettled =
+          attempt &&
+          attempt.provider === 'vnpay' &&
+          (attempt.status === 'succeeded' || attempt.status === 'refund_required') &&
+          (!attempt.completedAt || attempt.completedAt.getTime() <= asOf.getTime());
+        const ipnClaimedSuccess =
+          vnpTx.lastResponseCode === '00' && vnpTx.lastTransactionStatus === '00';
+
+        if (attemptSettled || ipnClaimedSuccess) {
+          await this.vnpayProvider.executeQueryDr(vnpTx.vnpTxnRef).catch(() => null);
+        }
+      }
+    }
+
+    const refreshedVnpayTxs = await this.db.select().from(paymentsVnpayTransactions);
+    const refreshedVnpayByAttemptId = new Map(refreshedVnpayTxs.map((tx) => [tx.attemptId, tx]));
+
+    for (const vnpTx of refreshedVnpayTxs) {
+      const qdr = vnpTx.lastQuerydrPayload;
+      const attempt = attemptsById.get(vnpTx.attemptId);
+      const isSettled = qdr
+        ? qdr['vnp_ResponseCode'] === '00' && qdr['vnp_TransactionStatus'] === '00'
+        : !this.vnpayProvider &&
+          vnpTx.lastResponseCode === '00' &&
+          vnpTx.lastTransactionStatus === '00' &&
+          attempt?.failureReason !== 'amount_mismatch';
+      if (!isSettled) {
+        continue;
+      }
+      if (vnpTx.createdAt.getTime() > asOf.getTime()) {
+        continue;
+      }
+      if (!attempt || (attempt.status !== 'succeeded' && attempt.status !== 'refund_required')) {
+        findings.push({
+          code: 'PSP_SETTLEMENT_MISSING_ATTEMPT',
+          severity: 'error',
+          entityType: 'vnpay_transaction',
+          entityId: vnpTx.id,
+          details: {
+            attemptId: vnpTx.attemptId,
+            providerRef: vnpTx.vnpTxnRef,
+            attemptStatus: attempt?.status ?? 'missing',
+          },
+        });
+      }
+    }
+
     for (const attempt of attempts) {
-      if (
-        attempt.provider !== 'mock' ||
-        (attempt.status !== 'succeeded' && attempt.status !== 'refund_required')
-      ) {
+      if (attempt.status !== 'succeeded' && attempt.status !== 'refund_required') {
         continue;
       }
       if (attempt.completedAt && attempt.completedAt.getTime() > asOf.getTime()) {
         continue;
       }
-      const mockTx = mockTxByAttemptId.get(attempt.id);
-      if (
-        !mockTx ||
-        mockTx.status !== 'succeeded' ||
-        mockTx.amountMinor !== attempt.amountMinor ||
-        mockTx.currency.trim() !== attempt.currency.trim()
-      ) {
-        findings.push({
-          code: 'ATTEMPT_MISSING_PSP_SETTLEMENT',
-          severity: 'error',
-          entityType: 'payment_attempt',
-          entityId: attempt.id,
-          details: {
-            providerRef: attempt.providerRef,
-            mockTxStatus: mockTx?.status ?? 'missing',
-          },
-        });
+
+      if (attempt.provider === 'mock') {
+        const mockTx = mockTxByAttemptId.get(attempt.id);
+        if (
+          !mockTx ||
+          mockTx.status !== 'succeeded' ||
+          mockTx.amountMinor !== attempt.amountMinor ||
+          mockTx.currency.trim() !== attempt.currency.trim()
+        ) {
+          findings.push({
+            code: 'ATTEMPT_MISSING_PSP_SETTLEMENT',
+            severity: 'error',
+            entityType: 'payment_attempt',
+            entityId: attempt.id,
+            details: {
+              provider: 'mock',
+              providerRef: attempt.providerRef,
+              mockTxStatus: mockTx?.status ?? 'missing',
+            },
+          });
+        }
+      } else if (attempt.provider === 'vnpay') {
+        const vnpTx = refreshedVnpayByAttemptId.get(attempt.id);
+        const querydr = vnpTx?.lastQuerydrPayload;
+        const settledInQueryDr =
+          querydr &&
+          querydr['vnp_ResponseCode'] === '00' &&
+          querydr['vnp_TransactionStatus'] === '00';
+        const rawQdrAmount =
+          querydr &&
+          (typeof querydr['vnp_Amount'] === 'string' || typeof querydr['vnp_Amount'] === 'number')
+            ? String(querydr['vnp_Amount'])
+            : '';
+        const expectedVnpAmount =
+          attempt.currency.trim() === 'VND' ? toVnpayAmount(attempt.amountMinor, 'VND') : -1n;
+
+        if (!settledInQueryDr) {
+          findings.push({
+            code: 'ATTEMPT_MISSING_PSP_SETTLEMENT',
+            severity: 'error',
+            entityType: 'payment_attempt',
+            entityId: attempt.id,
+            details: {
+              provider: 'vnpay',
+              providerRef: attempt.providerRef,
+              querydrStatus:
+                typeof querydr?.['vnp_TransactionStatus'] === 'string'
+                  ? querydr['vnp_TransactionStatus']
+                  : 'missing',
+            },
+          });
+        } else if (!/^\d+$/.test(rawQdrAmount) || BigInt(rawQdrAmount) !== expectedVnpAmount) {
+          findings.push({
+            code: 'PSP_SETTLEMENT_AMOUNT_MISMATCH',
+            severity: 'error',
+            entityType: 'vnpay_transaction',
+            entityId: vnpTx.id,
+            details: {
+              attemptId: attempt.id,
+              pspAmountMinor: rawQdrAmount,
+              attemptExpectedVnpAmount: expectedVnpAmount.toString(),
+            },
+          });
+        }
       }
     }
 

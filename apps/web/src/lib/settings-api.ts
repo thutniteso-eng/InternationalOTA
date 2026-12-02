@@ -39,10 +39,12 @@ export async function fetchPublicCompany(
 }
 
 export async function fetchBrowserPublicPaymentProviders(
+  currency?: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<readonly PublicEnabledPaymentProviderDto[]> {
   try {
-    const res = await fetchFn('/api/public/payment-providers', {
+    const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+    const res = await fetchFn(`/api/public/payment-providers${query}`, {
       cache: 'no-store',
     });
     if (!res.ok) {

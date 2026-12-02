@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import {
   bookingBookings,
@@ -5,6 +6,9 @@ import {
   eq,
   grantRoleByEmail,
   identityUsers,
+  paymentsMockPspTransactions,
+  paymentsVnpaySimTransactions,
+  paymentsVnpayTransactions,
   seedReferenceData,
 } from '@internationalota/db';
 import type { INestApplication } from '@nestjs/common';
@@ -26,10 +30,13 @@ import {
 } from '../../src/modules/notifications/index.js';
 import type { ReconciliationRunDetailDto } from '../../src/modules/ops/index.js';
 import {
+  attemptIdToVnpTxnRef,
   type InitiateCheckoutResponseDto,
   MockPaymentProvider,
   PaymentsService,
   RefundService,
+  signVnpayQueryParams,
+  toVnpayAmount,
 } from '../../src/modules/payments/index.js';
 import type { PublicQuoteResponse } from '../../src/modules/pricing/index.js';
 import type { SupplierRecord } from '../../src/modules/supply/index.js';
@@ -37,6 +44,11 @@ import { createTestDatabase, type TestDbInstance } from '../test-db.js';
 
 const DEFAULT_AUTH_SECRET = 'p2-11-failure-suite-auth-secret-at-least-32-chars';
 const DEFAULT_MOCK_PSP_SECRET = 'p2-11-failure-suite-mock-psp-secret-at-least-32';
+const DEFAULT_VNPAY_SECRET = 'p2-11-failure-suite-vnpay-hash-secret-32chars';
+const DEFAULT_VNPAY_TMN = 'FSVNPAY01';
+
+export type FailureSuiteProvider = 'mock' | 'vnpay';
+export const FAILURE_SUITE_PROVIDERS: readonly FailureSuiteProvider[] = ['mock', 'vnpay'];
 
 export interface SignedInActor {
   readonly cookie: string;
@@ -62,6 +74,7 @@ export function futureUtcDateString(daysAhead: number): string {
 }
 
 export interface FailureScenarioHarness {
+  readonly provider: FailureSuiteProvider;
   readonly app: INestApplication;
   readonly baseUrl: string;
   readonly db: DatabaseClient;
@@ -114,6 +127,11 @@ export interface FailureScenarioHarness {
     providerRef: string,
     action?: 'success' | 'fail' | 'cancel' | 'duplicate' | 'delayed_3m' | 'wrong_amount',
   ) => Promise<number>;
+  deliverSuccessWebhookBatch: (input: {
+    readonly attemptId: string;
+    readonly amountMinor: bigint;
+    readonly count: number;
+  }) => Promise<{ readonly eventId: string; readonly statuses: readonly number[] }>;
   cancelBookingHttp: (
     cookie: string,
     reference: string,
@@ -131,7 +149,9 @@ export interface FailureScenarioHarness {
 
 export async function bootFailureScenarioHarness(options?: {
   readonly faultInjection?: boolean;
+  readonly provider?: FailureSuiteProvider;
 }): Promise<FailureScenarioHarness> {
+  const provider: FailureSuiteProvider = options?.provider ?? 'mock';
   const prevEnv: Record<string, string | undefined> = {
     DATABASE_URL: process.env['DATABASE_URL'],
     NODE_ENV: process.env['NODE_ENV'],
@@ -146,6 +166,11 @@ export async function bootFailureScenarioHarness(options?: {
     MOCK_PSP_WEBHOOK_SECRET: process.env['MOCK_PSP_WEBHOOK_SECRET'],
     MOCK_PSP_CALLBACK_URL: process.env['MOCK_PSP_CALLBACK_URL'],
     MOCK_PSP_REFUND_MODE: process.env['MOCK_PSP_REFUND_MODE'],
+    SETTINGS_ACTIVE_KEY_ID: process.env['SETTINGS_ACTIVE_KEY_ID'],
+    SETTINGS_ENCRYPTION_KEYS: process.env['SETTINGS_ENCRYPTION_KEYS'],
+    VNPAY_SIM_IPN_URL: process.env['VNPAY_SIM_IPN_URL'],
+    VNPAY_SIM_IPN_RETRY_DELAY_MS: process.env['VNPAY_SIM_IPN_RETRY_DELAY_MS'],
+    PUBLIC_BASE_URL: process.env['PUBLIC_BASE_URL'],
   };
 
   const testDb = await createTestDatabase();
@@ -162,6 +187,11 @@ export async function bootFailureScenarioHarness(options?: {
   process.env['MOCK_PAYMENT_ENABLED'] = 'true';
   process.env['MOCK_PSP_SECRET'] = DEFAULT_MOCK_PSP_SECRET;
   process.env['MOCK_PSP_WEBHOOK_SECRET'] = DEFAULT_MOCK_PSP_SECRET;
+  process.env['SETTINGS_ACTIVE_KEY_ID'] = 'k1';
+  process.env['SETTINGS_ENCRYPTION_KEYS'] = JSON.stringify({
+    k1: Buffer.alloc(32, 5).toString('base64'),
+  });
+  process.env['VNPAY_SIM_IPN_RETRY_DELAY_MS'] = '0';
   delete process.env['MOCK_PSP_REFUND_MODE'];
 
   const emailTransport = new LogEmailTransport();
@@ -187,6 +217,8 @@ export async function bootFailureScenarioHarness(options?: {
   await app.listen(0, '127.0.0.1');
   const baseUrl = await app.getUrl();
   process.env['MOCK_PSP_CALLBACK_URL'] = `${baseUrl}/webhooks/mock-psp`;
+  process.env['VNPAY_SIM_IPN_URL'] = `${baseUrl}/webhooks/vnpay/ipn`;
+  process.env['PUBLIC_BASE_URL'] = baseUrl;
 
   const db = app.get<DatabaseClient>(DRIZZLE_DB);
   const faultInjector = app.get(FaultInjector);
@@ -356,6 +388,25 @@ export async function bootFailureScenarioHarness(options?: {
   });
   expect(polRes.status, JSON.stringify(polRes.body)).toBe(201);
 
+  if (provider === 'vnpay') {
+    const vnpCfg = await adminPut('/admin/settings/providers/vnpay', {
+      enabled: true,
+      displayOrder: 1,
+      environment: 'sandbox',
+      config: {
+        label: 'VNPay (ATM/QR/thẻ)',
+        tmnCode: DEFAULT_VNPAY_TMN,
+        paymentUrl: `${baseUrl}/vnpay-sim/paymentv2/vpcpay.html`,
+        apiUrl: `${baseUrl}/vnpay-sim/merchant_webapi/api/transaction`,
+      },
+      secret: DEFAULT_VNPAY_SECRET,
+      reason: 'Failure suite VNPay setup',
+    });
+    expect(vnpCfg.status, JSON.stringify(vnpCfg.body)).toBe(200);
+  }
+
+  const checkoutRedirectUrls = new Map<string, string>();
+
   async function generateDeparture(depOpts?: {
     readonly daysAhead?: number;
     readonly capacity?: number;
@@ -441,26 +492,194 @@ export async function bootFailureScenarioHarness(options?: {
         Cookie: cookie,
         'Idempotency-Key': idemKey ?? nextIdemKey('checkout'),
       },
-      body: JSON.stringify({ provider: 'mock' }),
+      body: JSON.stringify({ provider }),
     });
     const body = (await res.json().catch(() => ({}))) as InitiateCheckoutResponseDto & {
       errorCode?: string;
       code?: string;
     };
+    if (res.status === 200 && body.providerRef && body.redirectUrl) {
+      checkoutRedirectUrls.set(body.providerRef, body.redirectUrl);
+    }
     return { status: res.status, body, headers: res.headers };
+  }
+
+  async function ensureVnpaySimOpened(providerRef: string): Promise<void> {
+    const cachedUrl = checkoutRedirectUrls.get(providerRef);
+    if (cachedUrl) {
+      const openRes = await fetch(cachedUrl);
+      expect(openRes.status).toBe(200);
+      return;
+    }
+    const [existingSim] = await db
+      .select({ id: paymentsVnpaySimTransactions.id })
+      .from(paymentsVnpaySimTransactions)
+      .where(eq(paymentsVnpaySimTransactions.vnpTxnRef, providerRef))
+      .limit(1);
+    if (existingSim) {
+      return;
+    }
+    const [vnpTx] = await db
+      .select()
+      .from(paymentsVnpayTransactions)
+      .where(eq(paymentsVnpayTransactions.vnpTxnRef, providerRef))
+      .limit(1);
+    if (!vnpTx) {
+      throw new Error(`Missing VNPay transaction for providerRef="${providerRef}"`);
+    }
+    await db
+      .insert(paymentsVnpaySimTransactions)
+      .values({
+        vnpTxnRef: vnpTx.vnpTxnRef,
+        vnpTmnCode: DEFAULT_VNPAY_TMN,
+        vnpAmount: toVnpayAmount(vnpTx.amountMinor, 'VND'),
+        vnpCurrCode: 'VND',
+        vnpOrderInfo: vnpTx.vnpOrderInfo,
+        vnpOrderType: 'other',
+        vnpLocale: 'vn',
+        vnpReturnUrl: `${baseUrl}/payments/vnpay/return`,
+        vnpIpAddr: '127.0.0.1',
+        vnpCreateDate: vnpTx.vnpCreateDate,
+        vnpExpireDate: vnpTx.vnpExpireDate,
+        bankCode: 'NCB',
+      })
+      .onConflictDoNothing();
   }
 
   async function submitMockPspAction(
     providerRef: string,
     action: 'success' | 'fail' | 'cancel' | 'duplicate' | 'delayed_3m' | 'wrong_amount' = 'success',
   ): Promise<number> {
-    const res = await fetch(`${baseUrl}/mock-psp/checkout/${providerRef}/action`, {
+    if (provider === 'mock') {
+      const res = await fetch(`${baseUrl}/mock-psp/checkout/${providerRef}/action`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      return res.status;
+    }
+
+    await ensureVnpaySimOpened(providerRef);
+    const simAction =
+      action === 'success'
+        ? 'pay'
+        : action === 'fail'
+          ? 'insufficient_funds'
+          : action === 'cancel'
+            ? 'cancel'
+            : action === 'duplicate'
+              ? 'duplicate_ipn'
+              : action === 'delayed_3m'
+                ? 'delayed_ipn_3m'
+                : 'wrong_amount';
+
+    const res = await fetch(`${baseUrl}/vnpay-sim/paymentv2/action`, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({
+        vnpTxnRef: providerRef,
+        action: simAction,
+        bankCode: 'NCB',
+      }),
     });
     return res.status;
+  }
+
+  async function deliverSuccessWebhookBatch(input: {
+    readonly attemptId: string;
+    readonly amountMinor: bigint;
+    readonly count: number;
+  }): Promise<{ readonly eventId: string; readonly statuses: readonly number[] }> {
+    if (provider === 'mock') {
+      const [mockTx] = await db
+        .select()
+        .from(paymentsMockPspTransactions)
+        .where(eq(paymentsMockPspTransactions.attemptId, input.attemptId));
+      expect(mockTx).toBeDefined();
+
+      const sharedEventId = randomUUID();
+      const occurredAt = new Date().toISOString();
+      await db
+        .update(paymentsMockPspTransactions)
+        .set({ status: 'succeeded', lastEventId: sharedEventId, occurredAt: new Date(occurredAt) })
+        .where(eq(paymentsMockPspTransactions.id, mockTx!.id));
+
+      const signed = mockProvider.buildSignedCallback({
+        eventId: sharedEventId,
+        providerRef: mockTx!.providerRef,
+        outcome: 'succeeded',
+        amountMinor: input.amountMinor,
+        currency: 'VND',
+        occurredAt,
+      });
+
+      const responses = await Promise.all(
+        Array.from({ length: input.count }, () =>
+          fetch(`${baseUrl}/webhooks/mock-psp`, {
+            method: 'POST',
+            headers: signed.headers,
+            body: signed.rawBody,
+          }),
+        ),
+      );
+      return { eventId: sharedEventId, statuses: responses.map((r) => r.status) };
+    }
+
+    const vnpTxnRef = attemptIdToVnpTxnRef(input.attemptId);
+    const [vnpTx] = await db
+      .select()
+      .from(paymentsVnpayTransactions)
+      .where(eq(paymentsVnpayTransactions.vnpTxnRef, vnpTxnRef));
+    expect(vnpTx).toBeDefined();
+
+    const vnpTransactionNo = `${Date.now()}`.slice(-8);
+    const vnpPayDate = vnpTx!.vnpCreateDate;
+    await db
+      .insert(paymentsVnpaySimTransactions)
+      .values({
+        vnpTxnRef,
+        vnpTmnCode: DEFAULT_VNPAY_TMN,
+        vnpAmount: toVnpayAmount(input.amountMinor, 'VND'),
+        vnpCurrCode: 'VND',
+        vnpOrderInfo: vnpTx!.vnpOrderInfo,
+        vnpOrderType: 'other',
+        vnpLocale: 'vn',
+        vnpReturnUrl: `${baseUrl}/payments/vnpay/return`,
+        vnpIpAddr: '127.0.0.1',
+        vnpCreateDate: vnpTx!.vnpCreateDate,
+        vnpExpireDate: vnpTx!.vnpExpireDate,
+        bankCode: 'NCB',
+        vnpTransactionNo,
+        vnpPayDate,
+        vnpResponseCode: '00',
+        vnpTransactionStatus: '00',
+      })
+      .onConflictDoNothing();
+
+    const signedQuery = signVnpayQueryParams(
+      {
+        vnp_TmnCode: DEFAULT_VNPAY_TMN,
+        vnp_Amount: toVnpayAmount(input.amountMinor, 'VND').toString(),
+        vnp_BankCode: 'NCB',
+        vnp_PayDate: vnpPayDate,
+        vnp_OrderInfo: vnpTx!.vnpOrderInfo,
+        vnp_TransactionNo: vnpTransactionNo,
+        vnp_ResponseCode: '00',
+        vnp_TransactionStatus: '00',
+        vnp_TxnRef: vnpTxnRef,
+      },
+      DEFAULT_VNPAY_SECRET,
+    ).queryString;
+
+    const dedupeKey = `${vnpTxnRef}:${vnpTransactionNo}:00:${vnpPayDate}`;
+    const responses = await Promise.all(
+      Array.from({ length: input.count }, () =>
+        fetch(`${baseUrl}/webhooks/vnpay/ipn?${signedQuery}`),
+      ),
+    );
+    return { eventId: dedupeKey, statuses: responses.map((r) => r.status) };
   }
 
   async function cancelBookingHttp(
@@ -574,6 +793,7 @@ export async function bootFailureScenarioHarness(options?: {
   }
 
   return {
+    provider,
     app,
     baseUrl,
     db,
@@ -600,6 +820,7 @@ export async function bootFailureScenarioHarness(options?: {
     holdBooking,
     checkoutBooking,
     submitMockPspAction,
+    deliverSuccessWebhookBatch,
     cancelBookingHttp,
     rejectBookingHttp,
     drainAllWorkers,

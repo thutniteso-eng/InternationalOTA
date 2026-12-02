@@ -28,6 +28,8 @@ import {
   type PaymentReconciliationWorkerPort,
   REFUND_EXECUTOR_WORKER_PORT,
   type RefundExecutorWorkerPort,
+  VNPAY_SIM_DELAYED_IPN_WORKER_PORT,
+  type VnpaySimDelayedIpnWorkerPort,
 } from './messaging.types.js';
 import { OutboxService } from './outbox.service.js';
 
@@ -37,6 +39,7 @@ export const QUEUE_IDEMPOTENCY_CLEANUP = 'idempotency-keys-cleanup';
 export const QUEUE_BOOKING_EXPIRY = 'booking-hold-expiry';
 export const QUEUE_PAYMENT_RECONCILIATION = 'payment-reconciliation';
 export const QUEUE_MOCK_PSP_DELAYED_CALLBACK = 'mock-psp-delayed-callback';
+export const QUEUE_VNPAY_SIM_DELAYED_IPN = 'vnpay-sim-delayed-ipn';
 export const QUEUE_REFUND_EXECUTOR = 'refund-executor';
 export const QUEUE_DEPARTURE_BOOKING_CANCEL = 'departure-booking-cancel';
 export const QUEUE_NOTIFICATION_EMAIL_SEND = 'notification-email-send';
@@ -56,6 +59,7 @@ export class JobQueueService implements OnModuleInit, OnApplicationShutdown {
   private bookingExpiryWorker: BookingExpiryWorkerPort | null = null;
   private paymentReconciliationWorker: PaymentReconciliationWorkerPort | null = null;
   private mockDelayedCallbackWorker: MockPspDelayedCallbackWorkerPort | null = null;
+  private vnpaySimDelayedIpnWorker: VnpaySimDelayedIpnWorkerPort | null = null;
   private refundExecutorWorker: RefundExecutorWorkerPort | null = null;
   private departureBookingCancelWorker: DepartureBookingCancelWorkerPort | null = null;
   private notificationEmailSenderWorker: NotificationEmailSenderWorkerPort | null = null;
@@ -101,6 +105,15 @@ export class JobQueueService implements OnModuleInit, OnApplicationShutdown {
       );
     } catch {
       this.mockDelayedCallbackWorker = null;
+    }
+
+    try {
+      this.vnpaySimDelayedIpnWorker = this.moduleRef.get<VnpaySimDelayedIpnWorkerPort>(
+        VNPAY_SIM_DELAYED_IPN_WORKER_PORT,
+        { strict: false },
+      );
+    } catch {
+      this.vnpaySimDelayedIpnWorker = null;
     }
 
     try {
@@ -180,6 +193,7 @@ export class JobQueueService implements OnModuleInit, OnApplicationShutdown {
     await boss.createQueue(QUEUE_BOOKING_EXPIRY);
     await boss.createQueue(QUEUE_PAYMENT_RECONCILIATION);
     await boss.createQueue(QUEUE_MOCK_PSP_DELAYED_CALLBACK);
+    await boss.createQueue(QUEUE_VNPAY_SIM_DELAYED_IPN);
     await boss.createQueue(QUEUE_REFUND_EXECUTOR);
     await boss.createQueue(QUEUE_DEPARTURE_BOOKING_CANCEL);
     await boss.createQueue(QUEUE_NOTIFICATION_EMAIL_SEND);
@@ -225,6 +239,16 @@ export class JobQueueService implements OnModuleInit, OnApplicationShutdown {
       for (const job of jobs) {
         const data = (job.data ?? {}) as Record<string, unknown>;
         await this.mockDelayedCallbackWorker.deliverDelayedCallback(data);
+      }
+    });
+
+    await boss.work(QUEUE_VNPAY_SIM_DELAYED_IPN, async (jobs) => {
+      if (!this.vnpaySimDelayedIpnWorker) {
+        return;
+      }
+      for (const job of jobs) {
+        const data = (job.data ?? {}) as Record<string, unknown>;
+        await this.vnpaySimDelayedIpnWorker.deliverDelayedIpn(data);
       }
     });
 

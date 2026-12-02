@@ -51,3 +51,13 @@ export function settingsMockForbiddenInProductionException(): UnprocessableEntit
     errorCode: 'mock_forbidden_in_production',
   });
 }
+
+export function settingsSecretTooShortException(minLength: number): UnprocessableEntityException {
+  return new UnprocessableEntityException({
+    message: `Provider secret must be at least ${minLength} characters.`,
+    code: 'settings.secret_too_short',
+    errorCode: 'settings.secret_too_short',
+    i18nKey: 'settings.providers.secretTooShort',
+    i18nParams: { minLength },
+  });
+}

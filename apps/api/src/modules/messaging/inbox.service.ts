@@ -155,6 +155,43 @@ export class InboxService {
     return { accepted: true, duplicate, eventId: verified.eventId, provider };
   }
 
+  /**
+   * Records a signature-verified GET webhook (such as VNPay IPN) with a canonicalized payload.
+   * Deduplicates via `PRIMARY KEY (provider, provider_event_id)` and preserves fault point #3.
+   */
+  async receiveCanonicalizedWebhook(input: {
+    readonly provider: string;
+    readonly providerEventId: string;
+    readonly rawBody: string;
+    readonly payload: Record<string, unknown>;
+  }): Promise<{ readonly duplicate: boolean }> {
+    const inserted = await this.db
+      .insert(inboxMessages)
+      .values({
+        provider: input.provider,
+        providerEventId: input.providerEventId,
+        rawBody: input.rawBody,
+        payload: input.payload,
+      })
+      .onConflictDoNothing()
+      .returning({ providerEventId: inboxMessages.providerEventId });
+
+    const duplicate = inserted.length === 0;
+    this.faultInjector?.maybeFail('webhook.after_inbox_insert_before_handler');
+
+    this.logger.log(
+      JSON.stringify({
+        level: 'info',
+        event: 'webhook_received',
+        provider: input.provider,
+        providerEventId: input.providerEventId,
+        duplicate,
+      }),
+    );
+
+    return { duplicate };
+  }
+
   async relayBatch(options: InboxRelayOptions = {}): Promise<number> {
     if (this.shuttingDown) {
       return 0;

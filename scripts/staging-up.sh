@@ -35,6 +35,7 @@ ensure_env_file() {
   auth_secret="$(openssl rand -hex 32)"
   proxy_secret="$(openssl rand -hex 24)"
   mock_psp_secret="$(openssl rand -hex 24)"
+  vnpay_sim_hash_secret="$(openssl rand -hex 24)"
   settings_key_b64="$(openssl rand -base64 32 | tr -d '\n')"
   basic_pass="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 20)"
   basic_hash="$(docker run --rm caddy:2.11.9-alpine caddy hash-password --plaintext "${basic_pass}")"
@@ -56,6 +57,8 @@ DATABASE_URL=postgresql://ota_app:${app_pass}@postgres:5432/ota_staging
 BETTER_AUTH_SECRET=${auth_secret}
 PROXY_SHARED_SECRET=${proxy_secret}
 MOCK_PSP_SECRET=${mock_psp_secret}
+VNPAY_SIM_TMN_CODE=STGVNPAY01
+VNPAY_SIM_HASH_SECRET=${vnpay_sim_hash_secret}
 SETTINGS_ACTIVE_KEY_ID=k1
 SETTINGS_ENCRYPTION_KEYS={"k1":"${settings_key_b64}"}
 STAGING_BASIC_AUTH_USER=staging
@@ -104,6 +107,14 @@ if [[ -z "$(get_env_var SETTINGS_ENCRYPTION_KEYS || true)" ]]; then
   upsert_env_var "SETTINGS_ENCRYPTION_KEYS" "{\"k1\":\"$(openssl rand -base64 32 | tr -d '\n')\"}"
 fi
 
+if [[ -z "$(get_env_var VNPAY_SIM_TMN_CODE || true)" ]]; then
+  upsert_env_var "VNPAY_SIM_TMN_CODE" "STGVNPAY01"
+fi
+
+if [[ -z "$(get_env_var VNPAY_SIM_HASH_SECRET || true)" ]]; then
+  upsert_env_var "VNPAY_SIM_HASH_SECRET" "$(openssl rand -hex 24)"
+fi
+
 chmod 755 "${STAGING_DIR}/postgres-init.sh"
 
 echo "Starting Cloudflare quick tunnel..."
@@ -149,6 +160,9 @@ docker compose -f "$COMPOSE_FILE" run --rm migrate
 
 echo "Starting api, web, and caddy..."
 docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate --wait api web caddy
+
+echo "Seeding VNPay simulator settings in staging (unless already replaced by real URL)..."
+docker compose -f "$COMPOSE_FILE" exec -T api node apps/api/dist/scripts/staging-seed-vnpay.js
 
 if [[ "$WITH_LOAD" == "1" ]]; then
   echo "Loading Phu Quoc demo catalog (--with-load)..."

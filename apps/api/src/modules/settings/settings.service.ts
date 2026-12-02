@@ -27,6 +27,7 @@ import {
   decryptSecretAes256Gcm,
   encryptSecretAes256Gcm,
   extractSecretLast4,
+  MIN_PROVIDER_SECRET_LENGTH,
   resolveSettingsKeyRing,
   type SettingsKeyRing,
 } from './settings-crypto.js';
@@ -37,6 +38,7 @@ import {
   settingsProviderNotFoundException,
   settingsReasonRequiredException,
   settingsSecretInConfigForbiddenException,
+  settingsSecretTooShortException,
 } from './settings.errors.js';
 import type {
   CompanyProfileDto,
@@ -72,7 +74,7 @@ const COMPANY_PROFILE_TRACKED_FIELDS = [
   'isPlaceholder',
 ] as const;
 
-const MIN_SECRET_LENGTH = 4;
+const MIN_SECRET_LENGTH = MIN_PROVIDER_SECRET_LENGTH;
 const FORBIDDEN_CONFIG_KEY_PATTERN = /secret|password|privatekey|ciphertext/i;
 
 function assertRequiredText(field: string, value: unknown, maxLen = 250): string {
@@ -172,7 +174,10 @@ function toPaymentProviderAdminDto(
     environment: row.environment as PaymentProviderEnvironment,
     config: row.config,
     hasSecret: row.secretCiphertext !== null,
-    secretLast4: row.secretLast4,
+    secretLast4:
+      row.secretCiphertext !== null && row.secretLast4 !== null && row.secretLast4.length === 4
+        ? row.secretLast4
+        : null,
     secretKeyId: row.secretKeyId,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
@@ -433,9 +438,12 @@ export class SettingsService implements OnModuleInit {
     return rows.map(toPaymentProviderAdminDto);
   }
 
-  async getEnabledPaymentProviders(): Promise<readonly PublicEnabledPaymentProviderDto[]> {
+  async getEnabledPaymentProviders(options?: {
+    readonly currency?: string;
+  }): Promise<readonly PublicEnabledPaymentProviderDto[]> {
     const rows = await this.listLatestProviderRows();
     const isProd = resolveAppEnv() === 'production';
+    const normalizedCurrency = options?.currency?.trim().toUpperCase();
 
     return rows
       .filter((row) => {
@@ -444,6 +452,10 @@ export class SettingsService implements OnModuleInit {
         }
         // D-020: Mock adapter is strictly refused in production
         if (isProd && row.provider === 'mock') {
+          return false;
+        }
+        // VNPay supports VND only
+        if (normalizedCurrency && row.provider === 'vnpay' && normalizedCurrency !== 'VND') {
           return false;
         }
         return true;
@@ -472,7 +484,10 @@ export class SettingsService implements OnModuleInit {
       environment: row.environment as PaymentProviderEnvironment,
       config: row.config,
       hasSecret: row.secretCiphertext !== null,
-      secretLast4: row.secretLast4,
+      secretLast4:
+        row.secretCiphertext !== null && row.secretLast4 !== null && row.secretLast4.length === 4
+          ? row.secretLast4
+          : null,
     };
   }
 
@@ -563,15 +578,42 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
+    if (provider === 'vnpay' && resolveAppEnv() === 'production') {
+      const configRecord = input.config as Record<string, unknown>;
+      for (const urlKey of ['paymentUrl', 'apiUrl'] as const) {
+        const rawUrl = configRecord[urlKey];
+        if (typeof rawUrl === 'string' && rawUrl.trim().length > 0) {
+          let parsed: URL | null = null;
+          try {
+            parsed = new URL(rawUrl.trim());
+          } catch {
+            parsed = null;
+          }
+          const host = parsed?.hostname.toLowerCase() ?? '';
+          if (
+            !parsed ||
+            parsed.protocol !== 'https:' ||
+            host === 'localhost' ||
+            host === '127.0.0.1' ||
+            host === '::1' ||
+            host.endsWith('.local') ||
+            parsed.pathname.includes('/vnpay-sim')
+          ) {
+            throw settingsProviderInvalidException(
+              `${urlKey} in production must use HTTPS and cannot target a simulator or local host.`,
+            );
+          }
+        }
+      }
+    }
+
     let nextSecretCiphertext: Buffer | null | undefined;
     let nextSecretKeyId: string | null | undefined;
     let nextSecretLast4: string | null | undefined;
 
     if (input.secret !== undefined) {
       if (typeof input.secret !== 'string' || input.secret.trim().length < MIN_SECRET_LENGTH) {
-        throw settingsProviderInvalidException(
-          `secret must be at least ${MIN_SECRET_LENGTH} characters.`,
-        );
+        throw settingsSecretTooShortException(MIN_SECRET_LENGTH);
       }
       const trimmedSecret = input.secret.trim();
       const activeKeyId = this.keyRing.activeKeyId;

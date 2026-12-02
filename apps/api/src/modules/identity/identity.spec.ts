@@ -474,6 +474,8 @@ describe('Identity & access module integration tests (P1-06)', () => {
     const savedPublicBaseUrl = process.env['PUBLIC_BASE_URL'];
     const savedTrustedOrigins = process.env['AUTH_TRUSTED_ORIGINS'];
     const savedTrustedCidrs = process.env['TRUSTED_PROXY_CIDRS'];
+    const savedSettingsKeys = process.env['SETTINGS_ENCRYPTION_KEYS'];
+    const savedSettingsKeyId = process.env['SETTINGS_ACTIVE_KEY_ID'];
 
     try {
       process.env['NODE_ENV'] = 'production';
@@ -537,6 +539,10 @@ describe('Identity & access module integration tests (P1-06)', () => {
       process.env['APP_ENV'] = 'staging';
       process.env['PUBLIC_BASE_URL'] = 'http://localhost:4000';
       process.env['AUTH_TRUSTED_ORIGINS'] = 'http://localhost:4000';
+      process.env['SETTINGS_ACTIVE_KEY_ID'] = 'k1';
+      process.env['SETTINGS_ENCRYPTION_KEYS'] = JSON.stringify({
+        k1: Buffer.alloc(32, 7).toString('base64'),
+      });
       const httpApp = await createConfiguredTestApp();
       try {
         const signInRes = await fetch(`${httpApp.baseUrl}/api/auth/sign-in/email`, {
@@ -574,6 +580,16 @@ describe('Identity & access module integration tests (P1-06)', () => {
         delete process.env['AUTH_TRUSTED_ORIGINS'];
       } else {
         process.env['AUTH_TRUSTED_ORIGINS'] = savedTrustedOrigins;
+      }
+      if (savedSettingsKeys === undefined) {
+        delete process.env['SETTINGS_ENCRYPTION_KEYS'];
+      } else {
+        process.env['SETTINGS_ENCRYPTION_KEYS'] = savedSettingsKeys;
+      }
+      if (savedSettingsKeyId === undefined) {
+        delete process.env['SETTINGS_ACTIVE_KEY_ID'];
+      } else {
+        process.env['SETTINGS_ACTIVE_KEY_ID'] = savedSettingsKeyId;
       }
       if (savedTrustedCidrs === undefined) {
         delete process.env['TRUSTED_PROXY_CIDRS'];

@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthForm } from '@/components/AuthForm';
 import { CancelConfirmPanel } from '@/components/CancelConfirmPanel';
 import { PriceChangedPanel } from '@/components/PriceChangedPanel';
-import { fetchReturnBookingDetail, ReturnStatusView } from '@/components/ReturnStatusClient';
+import {
+  fetchReturnBookingDetail,
+  resolveVnpayErrorMessage,
+  ReturnStatusView,
+} from '@/components/ReturnStatusClient';
+import { fetchBrowserPublicPaymentProviders } from '@/lib/settings-api';
 import { TourAvailabilityQuote } from '@/components/TourAvailabilityQuote';
 import { VerifyEmailBanner } from '@/components/VerifyEmailBanner';
 import { sanitizeReturnTo } from '@/lib/auth-client';
@@ -429,5 +434,84 @@ describe('Customer Booking Web (P2-09)', () => {
     expect(formattedVi).not.toContain('08:00:00');
     expect(formattedEn).toContain('08:00');
     expect(formattedEn).not.toContain('08:00:00');
+  });
+
+  it('R-2 (Scope C): renders friendly VNPay error code hints on return and filters provider query by currency', async () => {
+    expect(resolveVnpayErrorMessage('vi', '00')).toBeNull();
+    expect(resolveVnpayErrorMessage('vi', '24')).toContain('hủy giao dịch');
+    expect(resolveVnpayErrorMessage('vi', '51')).toContain('không đủ số dư');
+    expect(resolveVnpayErrorMessage('vi', '11')).toContain('hết thời gian chờ');
+    expect(resolveVnpayErrorMessage('en', '99')).toContain('99');
+
+    const heldDetail: BookingDetailDto = {
+      id: 'b-1',
+      reference: 'PQ-VNPAY1',
+      customerUserId: 'u-1',
+      productId: 'p-1',
+      departureId: 'd-1',
+      status: 'payment_pending',
+      pax: { adult: 1, child: 0, infant: 0 },
+      seats: 1,
+      currency: 'VND',
+      totalAmountMinor: '1000000',
+      quoteSnapshot: {
+        productId: 'p-1',
+        departureId: 'd-1',
+        startsAt: '2026-12-05T01:00:00.000Z',
+        localDate: '2026-12-05',
+        currency: 'VND',
+        lines: [
+          {
+            paxType: 'adult',
+            quantity: 1,
+            unitAmountMinor: '1000000',
+            lineAmountMinor: '1000000',
+          },
+        ],
+        totalAmountMinor: '1000000',
+        seats: 1,
+        priceListVersion: 1,
+        cancellationPolicyVersion: 1,
+        rules: [],
+        weatherClause: null,
+      },
+      snapshotHash: 'h',
+      contactName: 'Test',
+      contactEmail: 'test@example.com',
+      contactPhone: '+84901234567',
+      contactLocale: 'vi',
+      holdExpiresAt: '2026-12-05T00:00:00.000Z',
+      paymentRef: null,
+      version: 2,
+      confirmedAt: null,
+      expiredAt: null,
+      cancelledAt: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      payment: { status: 'failed', attemptCount: 1 },
+    };
+
+    const htmlFailed24 = renderToStaticMarkup(
+      <ReturnStatusView
+        locale="vi"
+        reference="PQ-VNPAY1"
+        booking={heldDetail}
+        timedOut={false}
+        vnpResponseCode="24"
+      />,
+    );
+    expect(htmlFailed24).toContain('vnpay-return-code-notice');
+    expect(htmlFailed24).toContain('mã 24');
+
+    const requestedUrls: string[] = [];
+    const mockFetch = vi.fn((input: RequestInfo | URL) => {
+      const urlStr =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(urlStr);
+      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    }) as unknown as typeof fetch;
+
+    await fetchBrowserPublicPaymentProviders('USD', mockFetch);
+    expect(requestedUrls[0]).toBe('/api/public/payment-providers?currency=USD');
   });
 });

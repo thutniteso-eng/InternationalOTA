@@ -84,6 +84,22 @@ export async function applyRuntimeRoleGrants(
     sql.raw(`GRANT SELECT, INSERT, UPDATE ON TABLE payments.mock_psp_refunds TO ${roleIdent};`),
   );
   await db.execute(
+    sql.raw(`GRANT SELECT, INSERT, UPDATE ON TABLE payments.vnpay_transactions TO ${roleIdent};`),
+  );
+  await db.execute(
+    sql.raw(
+      `GRANT SELECT, INSERT, UPDATE ON TABLE payments.vnpay_refund_requests TO ${roleIdent};`,
+    ),
+  );
+  await db.execute(
+    sql.raw(
+      `GRANT SELECT, INSERT, UPDATE ON TABLE payments.vnpay_sim_transactions TO ${roleIdent};`,
+    ),
+  );
+  await db.execute(
+    sql.raw(`GRANT SELECT, INSERT, UPDATE ON TABLE payments.vnpay_sim_refunds TO ${roleIdent};`),
+  );
+  await db.execute(
     sql.raw(`GRANT SELECT, INSERT, UPDATE ON TABLE notifications.email_messages TO ${roleIdent};`),
   );
   await db.execute(

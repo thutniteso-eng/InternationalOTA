@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { SettingsService } from './settings.service.js';
 import type { PublicCompanyDto, PublicPaymentProviderListResponseDto } from './settings.types.js';
 
@@ -12,8 +12,12 @@ export class SettingsPublicController {
   }
 
   @Get('payment-providers')
-  async listEnabledPaymentProviders(): Promise<PublicPaymentProviderListResponseDto> {
-    const items = await this.settingsService.getEnabledPaymentProviders();
+  async listEnabledPaymentProviders(
+    @Query('currency') currency?: string,
+  ): Promise<PublicPaymentProviderListResponseDto> {
+    const items = await this.settingsService.getEnabledPaymentProviders({
+      ...(currency ? { currency } : {}),
+    });
     return { items };
   }
 }

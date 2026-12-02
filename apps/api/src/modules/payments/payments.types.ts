@@ -10,6 +10,10 @@ export interface CreateCheckoutInput {
   readonly currency: string;
   readonly locale: string;
   readonly returnUrl: string;
+  readonly clientIp?: string;
+  readonly holdExpiresAt?: Date;
+  readonly createdAt?: Date;
+  readonly tourTitle?: string;
 }
 
 export interface CreateCheckoutOutput {
@@ -27,6 +31,8 @@ export interface CreateRefundInput {
 
 export interface CreateRefundOutput {
   readonly providerRefundRef: string;
+  readonly immediateOutcome?: 'succeeded' | 'failed';
+  readonly occurredAt?: string;
 }
 
 export interface PaymentVerificationResult {

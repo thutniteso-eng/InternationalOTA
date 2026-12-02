@@ -36,6 +36,22 @@
 			}
 		}
 
+		handle /vnpay-sim/* {
+			reverse_proxy api:4000 {
+				header_up -Authorization
+				header_up X-Proxy-Secret {$PROXY_SHARED_SECRET}
+				header_up X-Forwarded-Proto https
+			}
+		}
+
+		handle /payments/* {
+			reverse_proxy api:4000 {
+				header_up -Authorization
+				header_up X-Proxy-Secret {$PROXY_SHARED_SECRET}
+				header_up X-Forwarded-Proto https
+			}
+		}
+
 		handle /api/auth* {
 			reverse_proxy api:4000 {
 				header_up -Authorization

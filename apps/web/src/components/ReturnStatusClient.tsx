@@ -35,24 +35,53 @@ export async function fetchReturnBookingDetail(
   }
 }
 
+export function resolveVnpayErrorMessage(
+  locale: BuiltinLocale,
+  vnpResponseCode?: string,
+): string | null {
+  if (!vnpResponseCode || vnpResponseCode === '00') {
+    return null;
+  }
+  if (vnpResponseCode === '24') {
+    return t(locale, 'demo.return.vnpayError.24');
+  }
+  if (vnpResponseCode === '51') {
+    return t(locale, 'demo.return.vnpayError.51');
+  }
+  if (vnpResponseCode === '11') {
+    return t(locale, 'demo.return.vnpayError.11');
+  }
+  return t(locale, 'demo.return.vnpayError.generic', { code: vnpResponseCode });
+}
+
 export function ReturnStatusView({
   locale,
   reference,
   booking,
   timedOut,
+  vnpResponseCode,
   onRetryCheck,
 }: {
   readonly locale: BuiltinLocale;
   readonly reference: string;
   readonly booking: BookingDetailDto | null;
   readonly timedOut: boolean;
+  readonly vnpResponseCode?: string | undefined;
   readonly onRetryCheck?: () => void;
 }): React.JSX.Element {
   const viewState = booking ? resolveReturnViewState(booking, timedOut) : null;
+  const vnpayHint =
+    viewState?.kind !== 'confirmed' ? resolveVnpayErrorMessage(locale, vnpResponseCode) : null;
 
   return (
     <article className="widgetCard" aria-live="polite">
       <h1 className="pageTitle">{t(locale, 'demo.return.pageTitle')}</h1>
+
+      {vnpayHint ? (
+        <div className="errorBox" role="alert" data-testid="vnpay-return-code-notice">
+          {vnpayHint}
+        </div>
+      ) : null}
 
       {!booking || !viewState ? (
         <p className="resultMeta">
@@ -118,9 +147,11 @@ export function ReturnStatusView({
 export function ReturnStatusClient({
   locale,
   reference,
+  vnpResponseCode,
 }: {
   readonly locale: BuiltinLocale;
   readonly reference: string;
+  readonly vnpResponseCode?: string | undefined;
 }): React.JSX.Element {
   const [booking, setBooking] = useState<BookingDetailDto | null>(null);
   const [timedOut, setTimedOut] = useState(false);
@@ -181,6 +212,7 @@ export function ReturnStatusClient({
       reference={reference}
       booking={booking}
       timedOut={timedOut}
+      vnpResponseCode={vnpResponseCode}
       onRetryCheck={() => {
         setTimedOut(false);
         void pollOnce();

@@ -1,3 +1,4 @@
+import { resolveAppEnv } from '@internationalota/shared';
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { ProblemDetailsFilter } from './common/http/problem-details.filter.js';
@@ -17,6 +18,7 @@ import { PaymentsModule } from './modules/payments/index.js';
 import { PricingModule } from './modules/pricing/index.js';
 import { SettingsModule } from './modules/settings/index.js';
 import { SupplyModule } from './modules/supply/index.js';
+import { VnpaySimModule } from './modules/vnpay-sim/index.js';
 
 @Module({
   imports: [
@@ -36,6 +38,7 @@ import { SupplyModule } from './modules/supply/index.js';
     PaymentsModule,
     NotificationsModule,
     OpsModule,
+    ...(resolveAppEnv() === 'production' ? [] : [VnpaySimModule]),
   ],
   controllers: [HealthController],
   providers: [

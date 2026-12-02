@@ -16,6 +16,7 @@ import {
   QUEUE_OUTBOX_RELAY,
   QUEUE_PAYMENT_RECONCILIATION,
   QUEUE_REFUND_EXECUTOR,
+  QUEUE_VNPAY_SIM_DELAYED_IPN,
 } from '../modules/messaging/index.js';
 
 /**
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
       await boss.createQueue(QUEUE_BOOKING_EXPIRY);
       await boss.createQueue(QUEUE_PAYMENT_RECONCILIATION);
       await boss.createQueue(QUEUE_MOCK_PSP_DELAYED_CALLBACK);
+      await boss.createQueue(QUEUE_VNPAY_SIM_DELAYED_IPN);
       await boss.createQueue(QUEUE_REFUND_EXECUTOR);
       await boss.createQueue(QUEUE_DEPARTURE_BOOKING_CANCEL);
       await boss.createQueue(QUEUE_NOTIFICATION_EMAIL_SEND);

@@ -8,17 +8,18 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   bootFailureScenarioHarness,
+  FAILURE_SUITE_PROVIDERS,
   type FailureScenarioHarness,
   findBookingRow,
   type SignedInActor,
 } from './harness.js';
 
-describe('FS-07: Price change before pay', () => {
+describe.each(FAILURE_SUITE_PROVIDERS)('FS-07 (%s): Price change before pay', (provider) => {
   let h: FailureScenarioHarness;
   let customer: SignedInActor;
 
   beforeAll(async () => {
-    h = await bootFailureScenarioHarness();
+    h = await bootFailureScenarioHarness({ provider });
     customer = await h.signUpVerifiedCustomer('fs07-cust@example.com', 'Price Change');
   }, 60_000);
 

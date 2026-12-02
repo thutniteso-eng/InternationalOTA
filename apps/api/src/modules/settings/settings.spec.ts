@@ -79,6 +79,10 @@ describe('Settings Encryption & Platform Configuration (R-1)', () => {
       expect(decryptSecretAes256Gcm(enc1.payload, key, 'vnpay')).toBe(plaintext);
       expect(decryptSecretAes256Gcm(enc2.payload, key, 'vnpay')).toBe(plaintext);
       expect(extractSecretLast4(plaintext)).toBe('1a2b');
+      // F-b: shorter secrets (< 16 chars) never expose last4
+      expect(extractSecretLast4('short-secret')).toBeNull();
+      expect(extractSecretLast4('123456789012345')).toBeNull();
+      expect(extractSecretLast4('1234567890123456')).toBe('3456');
 
       // Plaintext & base64 never present inside ciphertext bytes
       const plaintextB64 = Buffer.from(plaintext, 'utf8').toString('base64');
@@ -100,13 +104,18 @@ describe('Settings Encryption & Platform Configuration (R-1)', () => {
       expect(() => decryptSecretAes256Gcm(enc1.payload, randomBytes(32), 'vnpay')).toThrow();
     });
 
-    it('AC3: rejects missing or invalid SETTINGS_ENCRYPTION_KEYS in production', () => {
+    it('AC3 & F-a: rejects missing or invalid SETTINGS_ENCRYPTION_KEYS in production and staging (ephemeral fallback local/test only)', () => {
       expect(() =>
         resolveSettingsKeyRing({ env: { APP_ENV: 'production' }, appEnv: 'production' }),
       ).toThrow(/SETTINGS_ENCRYPTION_KEYS/);
+      expect(() =>
+        resolveSettingsKeyRing({ env: { APP_ENV: 'staging' }, appEnv: 'staging' }),
+      ).toThrow(/SETTINGS_ENCRYPTION_KEYS/);
       expect(
-        resolveSettingsKeyRing({ env: { APP_ENV: 'staging' }, appEnv: 'staging' })
-          .isEphemeralFallback,
+        resolveSettingsKeyRing({ env: { APP_ENV: 'local' }, appEnv: 'local' }).isEphemeralFallback,
+      ).toBe(true);
+      expect(
+        resolveSettingsKeyRing({ env: { APP_ENV: 'test' }, appEnv: 'test' }).isEphemeralFallback,
       ).toBe(true);
       expect(() =>
         resolveSettingsKeyRing({
@@ -627,6 +636,27 @@ describe('Settings Encryption & Platform Configuration (R-1)', () => {
         }),
       });
       expect(secretInConfigRes.status).toBe(400);
+
+      // F-b: Reject provider secret shorter than 16 characters with 422 settings.secret_too_short (never stores or returns last4)
+      const shortSecretRes = await fetch(`${baseUrl}/admin/settings/providers/vnpay`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminCookie,
+          'Idempotency-Key': nextIdemKey('prov-short-secret'),
+        },
+        body: JSON.stringify({
+          enabled: true,
+          displayOrder: 20,
+          environment: 'sandbox',
+          config: { tmnCode: 'TMN_R1_01' },
+          secret: 'too-short-15chr',
+          reason: 'Reject secret shorter than 16 chars',
+        }),
+      });
+      expect(shortSecretRes.status).toBe(422);
+      const shortSecretBody = (await shortSecretRes.json()) as { code?: string };
+      expect(shortSecretBody.code).toBe('settings.secret_too_short');
 
       // Save VNPay config + write-only secret (creates v2)
       const putV2Res = await fetch(`${baseUrl}/admin/settings/providers/vnpay`, {
