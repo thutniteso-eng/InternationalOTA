@@ -46,8 +46,10 @@ export class PricingAdminController {
   async createCancellationPolicy(
     @Param('productId') productId: string,
     @Body() body: CreateCancellationPolicyInput,
+    @CurrentPrincipal() principal?: Principal,
   ): Promise<AdminCancellationPolicyDto> {
-    return this.pricingService.createCancellationPolicy(productId, body);
+    const actor = principal?.userId ?? 'system';
+    return this.pricingService.createCancellationPolicy(productId, body, actor);
   }
 
   @Get('products/:productId/cancellation-policies')

@@ -33,6 +33,7 @@ export interface CreatePriceListInput {
   readonly validFrom: string;
   readonly validTo?: string | null;
   readonly items: readonly PriceListItemInput[];
+  readonly reason?: string | null;
 }
 
 export interface PriceListItemDto {
@@ -62,6 +63,7 @@ export interface AdminPriceListCollectionResponse {
 export interface CreateCancellationPolicyInput {
   readonly rules: readonly CancellationRule[];
   readonly weatherClause?: string | null;
+  readonly reason?: string | null;
 }
 
 export interface AdminCancellationPolicyDto {

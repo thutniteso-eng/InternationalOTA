@@ -19,6 +19,7 @@ import {
 } from '../identity/index.js';
 import { OpsService } from './ops.service.js';
 import type {
+  AdminAuditListResponse,
   AdminDashboardDto,
   ReconciliationRunDetailDto,
   ReconciliationRunListResponse,
@@ -33,6 +34,23 @@ export class OpsAdminController {
   @Get('dashboard')
   async getDashboard(): Promise<AdminDashboardDto> {
     return this.opsService.getDashboard();
+  }
+
+  @Get('audit')
+  async listAudit(
+    @Query('action') action?: string,
+    @Query('targetType') targetType?: string,
+    @Query('targetId') targetId?: string,
+    @Query('actorUserId') actorUserId?: string,
+    @Query('limit') limit?: string,
+  ): Promise<AdminAuditListResponse> {
+    return this.opsService.listAdminAudit({
+      ...(action !== undefined ? { action } : {}),
+      ...(targetType !== undefined ? { targetType } : {}),
+      ...(targetId !== undefined ? { targetId } : {}),
+      ...(actorUserId !== undefined ? { actorUserId } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
   }
 
   @Post('reconciliation/runs')

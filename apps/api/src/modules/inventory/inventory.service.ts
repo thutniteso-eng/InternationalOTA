@@ -45,6 +45,8 @@ import {
   inventoryDepartureNotFoundException,
   inventoryInvalidQueryException,
   inventoryNonExistentLocalTimeException,
+  inventoryPastFromDateException,
+  inventoryTooManyLocalTimesException,
   inventoryUnsupportedProductKindException,
 } from './inventory.errors.js';
 import type {
@@ -57,6 +59,8 @@ import type {
   GenerateDeparturesInput,
   GenerateDeparturesResult,
   InventoryDepartureQuoteTarget,
+  PreviewDepartureSampleItem,
+  PreviewDeparturesResult,
   PublicAvailabilityItem,
   PublicAvailabilityResponse,
   ReleaseInput,
@@ -69,6 +73,8 @@ export type InventoryDbRunner = Pick<DatabaseClient, 'execute' | 'select' | 'ins
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCAL_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 const MAX_GENERATE_DAYS = 366;
+const MAX_LOCAL_TIMES_PER_BATCH = 24;
+const MAX_PREVIEW_SAMPLE = 10;
 const MAX_PUBLIC_WINDOW_DAYS = 62;
 const DEFAULT_CUTOFF_MINUTES = 60;
 
@@ -385,10 +391,17 @@ export class InventoryService implements OnModuleInit {
     });
   }
 
-  async generateDepartures(
+  private async prepareDepartureSlots(
+    tx: InventoryDbRunner,
     productId: string,
-    input: GenerateDeparturesInput,
-  ): Promise<GenerateDeparturesResult> {
+    input: Pick<
+      GenerateDeparturesInput,
+      'productId' | 'fromDate' | 'toDate' | 'weekdays' | 'localTimes'
+    >,
+  ): Promise<{
+    resolvedRows: Array<Record<string, unknown>>;
+    existingStartsAtSet: Set<string>;
+  }> {
     if (input.productId !== undefined && input.productId !== productId) {
       throw inventoryInvalidQueryException('body productId must match route productId');
     }
@@ -411,17 +424,31 @@ export class InventoryService implements OnModuleInit {
     if (!Array.isArray(rawLocalTimes) || rawLocalTimes.length === 0) {
       throw inventoryInvalidQueryException('localTimes must be a non-empty array');
     }
-    const normalizedTimes = [...new Set(rawLocalTimes.map((t) => normalizeLocalTime(t)))];
-
-    if (!Number.isInteger(input.capacity) || input.capacity <= 0) {
-      throw inventoryInvalidQueryException('capacity must be a positive integer');
+    if (rawLocalTimes.length > MAX_LOCAL_TIMES_PER_BATCH) {
+      throw inventoryTooManyLocalTimesException(rawLocalTimes.length, MAX_LOCAL_TIMES_PER_BATCH);
     }
-    const cutoffMinutes =
-      input.bookingCutoffMinutes !== undefined
-        ? input.bookingCutoffMinutes
-        : DEFAULT_CUTOFF_MINUTES;
-    if (!Number.isInteger(cutoffMinutes) || cutoffMinutes < 0) {
-      throw inventoryInvalidQueryException('bookingCutoffMinutes must be a non-negative integer');
+    const normalizedTimes = [...new Set(rawLocalTimes.map((t) => normalizeLocalTime(t)))];
+    if (normalizedTimes.length > MAX_LOCAL_TIMES_PER_BATCH) {
+      throw inventoryTooManyLocalTimesException(normalizedTimes.length, MAX_LOCAL_TIMES_PER_BATCH);
+    }
+
+    // Lock catalog.products row with FOR SHARE inside transaction so concurrent
+    // updateProduct(timeZone) (FOR UPDATE) serializes cleanly with timeZone reading.
+    const product = await this.catalogService.getProductInventoryTarget(productId, tx);
+    if (!product) {
+      throw catalogProductNotFoundException();
+    }
+    if (product.kind !== 'tour' && product.kind !== 'activity') {
+      throw inventoryUnsupportedProductKindException(product.kind);
+    }
+
+    const todayRes = await tx.execute(sql`
+      SELECT (now() AT TIME ZONE ${product.timeZone})::date::text AS "todayLocal"
+    `);
+    const rawToday = todayRes.rows[0]?.['todayLocal'];
+    const todayLocal = typeof rawToday === 'string' ? rawToday : '';
+    if (fromDate < todayLocal) {
+      throw inventoryPastFromDateException(fromDate, todayLocal, product.timeZone);
     }
 
     const candidates: Array<{ localDate: string; localTime: string }> = [];
@@ -435,62 +462,143 @@ export class InventoryService implements OnModuleInit {
       current = addDays(current, 1);
     }
 
+    if (candidates.length === 0) {
+      return { resolvedRows: [], existingStartsAtSet: new Set() };
+    }
+
+    // Compute starts_at inside PostgreSQL using AT TIME ZONE so DST and IANA rules come
+    // strictly from PostgreSQL's tzdata. Round-trip back to detect non-existent local times.
+    const resolvedRes = await tx.execute(sql`
+      SELECT
+        x."localDate" AS "localDate",
+        x."localTime" AS "localTime",
+        ((x."localDate" || ' ' || x."localTime")::timestamp AT TIME ZONE ${product.timeZone}) AS "startsAt",
+        ((((x."localDate" || ' ' || x."localTime")::timestamp AT TIME ZONE ${product.timeZone}) AT TIME ZONE ${product.timeZone}) = (x."localDate" || ' ' || x."localTime")::timestamp) AS "isValidLocalTime"
+      FROM jsonb_to_recordset(${JSON.stringify(candidates)}::jsonb) AS x("localDate" text, "localTime" text)
+    `);
+
+    const resolvedRows = resolvedRes.rows;
+    const invalidSlot = resolvedRows.find((r) => r['isValidLocalTime'] !== true);
+    if (invalidSlot) {
+      throw inventoryNonExistentLocalTimeException(
+        String(invalidSlot['localDate']),
+        String(invalidSlot['localTime']),
+        product.timeZone,
+      );
+    }
+
+    const startsAtList = sql.join(
+      resolvedRows.map((r) => sql`${toIsoTimestamp(r['startsAt'])}::timestamptz`),
+      sql`, `,
+    );
+    const existingRes = await tx.execute(sql`
+      SELECT starts_at AS "startsAt"
+      FROM inventory.departures
+      WHERE product_id = ${productId}::uuid
+        AND starts_at IN (${startsAtList})
+    `);
+    const existingStartsAtSet = new Set(existingRes.rows.map((r) => toIsoTimestamp(r['startsAt'])));
+
+    return { resolvedRows, existingStartsAtSet };
+  }
+
+  async previewDepartures(
+    productId: string,
+    input: Pick<
+      GenerateDeparturesInput,
+      'productId' | 'fromDate' | 'toDate' | 'weekdays' | 'localTimes'
+    >,
+  ): Promise<PreviewDeparturesResult> {
     return this.db.transaction(async (tx) => {
-      // Lock catalog.products row with FOR SHARE inside our transaction so concurrent
-      // updateProduct(timeZone) (FOR UPDATE) serializes cleanly with timeZone reading.
-      const product = await this.catalogService.getProductInventoryTarget(productId, tx);
-      if (!product) {
-        throw catalogProductNotFoundException();
-      }
-      if (product.kind !== 'tour' && product.kind !== 'activity') {
-        throw inventoryUnsupportedProductKindException(product.kind);
-      }
+      const { resolvedRows, existingStartsAtSet } = await this.prepareDepartureSlots(
+        tx,
+        productId,
+        input,
+      );
+      let toCreate = 0;
+      let toSkip = 0;
+      const sample: PreviewDepartureSampleItem[] = [];
 
-      if (candidates.length === 0) {
-        return { createdCount: 0, skippedCount: 0, createdIds: [] };
-      }
-
-      // Compute starts_at inside PostgreSQL using AT TIME ZONE so DST and IANA rules come
-      // strictly from PostgreSQL's tzdata. Round-trip back to detect non-existent local times.
-      const resolvedRes = await tx.execute(sql`
-        SELECT
-          x."localDate" AS "localDate",
-          x."localTime" AS "localTime",
-          ((x."localDate" || ' ' || x."localTime")::timestamp AT TIME ZONE ${product.timeZone}) AS "startsAt",
-          ((((x."localDate" || ' ' || x."localTime")::timestamp AT TIME ZONE ${product.timeZone}) AT TIME ZONE ${product.timeZone}) = (x."localDate" || ' ' || x."localTime")::timestamp) AS "isValidLocalTime"
-        FROM jsonb_to_recordset(${JSON.stringify(candidates)}::jsonb) AS x("localDate" text, "localTime" text)
-      `);
-
-      const resolvedRows = resolvedRes.rows;
-      const invalidSlot = resolvedRows.find((r) => r['isValidLocalTime'] !== true);
-      if (invalidSlot) {
-        throw inventoryNonExistentLocalTimeException(
-          String(invalidSlot['localDate']),
-          String(invalidSlot['localTime']),
-          product.timeZone,
-        );
+      for (const r of resolvedRows) {
+        const startsAtIso = toIsoTimestamp(r['startsAt']);
+        const alreadyExists = existingStartsAtSet.has(startsAtIso);
+        if (alreadyExists) {
+          toSkip += 1;
+        } else {
+          toCreate += 1;
+        }
+        if (sample.length < MAX_PREVIEW_SAMPLE) {
+          sample.push({
+            localDate: String(r['localDate']),
+            localTime: String(r['localTime']),
+            startsAt: startsAtIso,
+            alreadyExists,
+          });
+        }
       }
 
-      const valuesSql = sql.join(
-        resolvedRows.map((r) => {
-          const id = uuidv7();
-          const localDate = String(r['localDate']);
-          const localTime = String(r['localTime']);
-          const startsAtIso = toIsoTimestamp(r['startsAt']);
-          return sql`(${id}::uuid, ${productId}::uuid, ${localDate}::date, ${localTime}::time, ${startsAtIso}::timestamptz, ${input.capacity}, 'open', ${cutoffMinutes})`;
-        }),
-        sql`, `,
+      return { toCreate, toSkip, sample };
+    });
+  }
+
+  async generateDepartures(
+    productId: string,
+    input: GenerateDeparturesInput,
+    actorUserId = 'system',
+    reason?: string,
+  ): Promise<GenerateDeparturesResult> {
+    if (!Number.isInteger(input.capacity) || input.capacity <= 0) {
+      throw inventoryInvalidQueryException('capacity must be a positive integer');
+    }
+    const cutoffMinutes =
+      input.bookingCutoffMinutes !== undefined
+        ? input.bookingCutoffMinutes
+        : DEFAULT_CUTOFF_MINUTES;
+    if (!Number.isInteger(cutoffMinutes) || cutoffMinutes < 0) {
+      throw inventoryInvalidQueryException('bookingCutoffMinutes must be a non-negative integer');
+    }
+
+    return this.db.transaction(async (tx) => {
+      const { resolvedRows } = await this.prepareDepartureSlots(tx, productId, input);
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'departures_generate',
+        productId,
       );
 
-      const insertRes = await tx.execute(sql`
-        INSERT INTO inventory.departures
-          (id, product_id, local_date, local_time, starts_at, capacity, status, booking_cutoff_minutes)
-        VALUES ${valuesSql}
-        ON CONFLICT (product_id, starts_at) DO NOTHING
-        RETURNING id
-      `);
+      let createdIds: string[] = [];
+      if (resolvedRows.length > 0) {
+        const valuesSql = sql.join(
+          resolvedRows.map((r) => {
+            const id = uuidv7();
+            const localDate = String(r['localDate']);
+            const localTime = String(r['localTime']);
+            const startsAtIso = toIsoTimestamp(r['startsAt']);
+            return sql`(${id}::uuid, ${productId}::uuid, ${localDate}::date, ${localTime}::time, ${startsAtIso}::timestamptz, ${input.capacity}, 'open', ${cutoffMinutes})`;
+          }),
+          sql`, `,
+        );
 
-      const createdIds = insertRes.rows.map((r) => String(r['id']));
+        const insertRes = await tx.execute(sql`
+          INSERT INTO inventory.departures
+            (id, product_id, local_date, local_time, starts_at, capacity, status, booking_cutoff_minutes)
+          VALUES ${valuesSql}
+          ON CONFLICT (product_id, starts_at) DO NOTHING
+          RETURNING id
+        `);
+        createdIds = insertRes.rows.map((r) => String(r['id']));
+      }
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'departures_generate',
+        targetType: 'product',
+        targetId: productId,
+        reason: reason?.trim() || null,
+        requestId: getRequestId() ?? null,
+      });
+
       return {
         createdCount: createdIds.length,
         skippedCount: resolvedRows.length - createdIds.length,
@@ -556,6 +664,7 @@ export class InventoryService implements OnModuleInit {
   async updateDeparture(
     departureId: string,
     input: UpdateDepartureInput,
+    actorUserId = 'system',
   ): Promise<AdminDepartureDto> {
     if (!UUID_REGEX.test(departureId)) {
       throw inventoryDepartureNotFoundException();
@@ -610,6 +719,21 @@ export class InventoryService implements OnModuleInit {
         .set(setValues)
         .where(eq(inventoryDepartures.id, departureId))
         .returning();
+
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'departure_update',
+        departureId,
+      );
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'departure_update',
+        targetType: 'departure',
+        targetId: departureId,
+        reason: input.reason?.trim() || null,
+        requestId: getRequestId() ?? null,
+      });
 
       return toAdminDepartureDto(updated!);
     });
@@ -1016,5 +1140,38 @@ export class InventoryService implements OnModuleInit {
     }
 
     return findings;
+  }
+
+  /**
+   * Batched lookup for Admin Tours List: next upcoming open departure starts_at per product.
+   */
+  async getNextUpcomingDeparturesMap(
+    productIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const validIds = productIds.filter((id) => UUID_REGEX.test(id));
+    const resultMap = new Map<string, string>();
+    if (validIds.length === 0) {
+      return resultMap;
+    }
+
+    const idList = sql.join(
+      validIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+    const res = await this.db.execute(sql`
+      SELECT DISTINCT ON (product_id)
+        product_id::text AS "productId",
+        starts_at AS "startsAt"
+      FROM inventory.departures
+      WHERE product_id IN (${idList})
+        AND status = 'open'
+        AND starts_at > now()
+      ORDER BY product_id ASC, starts_at ASC
+    `);
+
+    for (const row of res.rows) {
+      resultMap.set(String(row['productId']), toIsoTimestamp(row['startsAt']));
+    }
+    return resultMap;
   }
 }

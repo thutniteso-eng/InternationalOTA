@@ -1,4 +1,5 @@
 import type { AllocationState, DatabaseClient, DepartureStatus } from '@internationalota/db';
+import type { AdminAuditAction } from '@internationalota/shared';
 
 export type AllocationOutcomeStatus =
   'allocated' | 'sold_out' | 'closed' | 'cutoff_passed' | 'not_found';
@@ -62,10 +63,24 @@ export interface GenerateDeparturesResult {
   readonly createdIds: readonly string[];
 }
 
+export interface PreviewDepartureSampleItem {
+  readonly localDate: string;
+  readonly localTime: string;
+  readonly startsAt: string;
+  readonly alreadyExists: boolean;
+}
+
+export interface PreviewDeparturesResult {
+  readonly toCreate: number;
+  readonly toSkip: number;
+  readonly sample: readonly PreviewDepartureSampleItem[];
+}
+
 export interface UpdateDepartureInput {
   readonly capacity?: number;
   readonly status?: 'open' | 'closed';
   readonly bookingCutoffMinutes?: number;
+  readonly reason?: string | null;
 }
 
 export interface AdminDepartureDto {
@@ -122,6 +137,9 @@ export interface InventoryDepartureQuoteTarget {
 
 export interface InventoryDepartureCheckPort {
   hasDepartures(productId: string, tx?: Pick<DatabaseClient, 'select'>): Promise<boolean>;
+  getNextUpcomingDeparturesMap?(
+    productIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>>;
 }
 
 export interface AdminAuditTxRunner {
@@ -129,13 +147,7 @@ export interface AdminAuditTxRunner {
     tx: Pick<DatabaseClient, 'insert' | 'execute'>,
     input: {
       readonly actorUserId: string;
-      readonly action:
-        | 'refund_retry'
-        | 'departure_close'
-        | 'departure_reopen'
-        | 'departure_cancel'
-        | 'reconciliation_run'
-        | 'admin_role_grant';
+      readonly action: AdminAuditAction;
       readonly targetType: string;
       readonly targetId: string;
       readonly reason?: string | null;

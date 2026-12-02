@@ -146,6 +146,20 @@ export function AdminDashboardView({
           )}
         </section>
       </div>
+
+      <section className="widgetCard" data-testid="admin-dashboard-catalog-links">
+        <div className="panelActions">
+          <Link href={`/${locale}/admin/suppliers`} className="secondaryButton">
+            {t(locale, 'admin.dashboard.suppliersLink')}
+          </Link>
+          <Link href={`/${locale}/admin/tours`} className="secondaryButton">
+            {t(locale, 'admin.dashboard.toursLink')}
+          </Link>
+          <Link href={`/${locale}/admin/tours/new`} className="primaryButton">
+            {t(locale, 'admin.dashboard.newTourLink')}
+          </Link>
+        </div>
+      </section>
     </div>
   );
 }

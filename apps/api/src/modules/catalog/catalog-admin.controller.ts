@@ -12,16 +12,24 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Idempotent } from '../idempotency/index.js';
-import { AuthGuard, Roles, RolesGuard } from '../identity/index.js';
+import {
+  AuthGuard,
+  CurrentPrincipal,
+  type Principal,
+  Roles,
+  RolesGuard,
+} from '../identity/index.js';
 import { catalogInvalidQueryException } from './catalog.errors.js';
 import { CatalogService } from './catalog.service.js';
 import type {
   AdminCatalogProductDto,
   AdminProductListResponse,
+  AdminReferenceDataDto,
   CreateProductInput,
-  ProductImageDto,
   ProductImageInput,
   ProductTranslationDto,
+  SetProductImagesResult,
+  SlugifyResponseDto,
   UpdateProductInput,
   UpsertTranslationInput,
 } from './catalog.types.js';
@@ -34,51 +42,64 @@ export class CatalogAdminController {
 
   @Post()
   @Idempotent()
-  async create(@Body() body: CreateProductInput): Promise<AdminCatalogProductDto> {
-    return this.catalogService.createProduct(body);
+  async create(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: CreateProductInput,
+  ): Promise<AdminCatalogProductDto> {
+    return this.catalogService.createProduct(body, principal.userId);
   }
 
   @Patch(':id')
   @Idempotent()
   async update(
+    @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
     @Body() body: UpdateProductInput,
   ): Promise<AdminCatalogProductDto> {
-    return this.catalogService.updateProduct(id, body);
+    return this.catalogService.updateProduct(id, body, principal.userId);
   }
 
   @Put(':id/translations/:locale')
   @Idempotent()
   async upsertTranslation(
+    @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
     @Param('locale') locale: string,
     @Body() body: UpsertTranslationInput,
   ): Promise<ProductTranslationDto> {
-    return this.catalogService.upsertTranslation(id, locale, body);
+    return this.catalogService.upsertTranslation(id, locale, body, principal.userId);
   }
 
   @Put(':id/images')
   @Idempotent()
   async setImages(
+    @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body() body: { images: ProductImageInput[] },
-  ): Promise<{ images: ProductImageDto[] }> {
-    const images = await this.catalogService.setProductImages(id, body?.images);
-    return { images };
+    @Body() body: { images: ProductImageInput[]; reason?: string | null },
+  ): Promise<SetProductImagesResult> {
+    return this.catalogService.setProductImages(id, body?.images, principal.userId, body?.reason);
   }
 
   @Post(':id/publish')
   @Idempotent()
   @HttpCode(HttpStatus.OK)
-  async publish(@Param('id') id: string): Promise<AdminCatalogProductDto> {
-    return this.catalogService.publishProduct(id);
+  async publish(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body() body?: { reason?: string | null },
+  ): Promise<AdminCatalogProductDto> {
+    return this.catalogService.publishProduct(id, principal.userId, body?.reason);
   }
 
   @Post(':id/archive')
   @Idempotent()
   @HttpCode(HttpStatus.OK)
-  async archive(@Param('id') id: string): Promise<AdminCatalogProductDto> {
-    return this.catalogService.archiveProduct(id);
+  async archive(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body() body?: { reason?: string | null },
+  ): Promise<AdminCatalogProductDto> {
+    return this.catalogService.archiveProduct(id, principal.userId, body?.reason);
   }
 
   @Get()
@@ -86,6 +107,7 @@ export class CatalogAdminController {
     @Query('status') status?: string,
     @Query('kind') kind?: string,
     @Query('supplierId') supplierId?: string,
+    @Query('q') q?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limitRaw?: string,
   ): Promise<AdminProductListResponse> {
@@ -98,10 +120,13 @@ export class CatalogAdminController {
       limit = parsed;
     }
 
+    const trimmedQ = typeof q === 'string' && q.trim().length > 0 ? q.trim() : undefined;
+
     return this.catalogService.listAdminProducts({
       ...(status ? { status } : {}),
       ...(kind ? { kind } : {}),
       ...(supplierId ? { supplierId } : {}),
+      ...(trimmedQ ? { q: trimmedQ } : {}),
       ...(cursor ? { cursor } : {}),
       ...(limit !== undefined ? { limit } : {}),
     });
@@ -110,5 +135,27 @@ export class CatalogAdminController {
   @Get(':id')
   async getById(@Param('id') id: string): Promise<AdminCatalogProductDto> {
     return this.catalogService.getAdminProductById(id);
+  }
+}
+
+@Controller('admin')
+@UseGuards(AuthGuard, RolesGuard)
+@Roles('admin', 'operator')
+export class CatalogReferenceAdminController {
+  constructor(private readonly catalogService: CatalogService) {}
+
+  @Get('slugify')
+  async slugify(
+    @Query('text') text = '',
+    @Query('locale') locale = 'vi',
+    @Query('productId') productId?: string,
+    @Query('excludeProductId') excludeProductId?: string,
+  ): Promise<SlugifyResponseDto> {
+    return this.catalogService.slugifyAndCheck(text, locale, excludeProductId ?? productId);
+  }
+
+  @Get('reference')
+  async getReferenceData(): Promise<AdminReferenceDataDto> {
+    return this.catalogService.getReferenceData();
   }
 }

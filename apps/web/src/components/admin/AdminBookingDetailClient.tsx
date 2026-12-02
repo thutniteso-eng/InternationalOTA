@@ -74,11 +74,25 @@ export function AdminBookingDetailView({
 
   return (
     <div className="adminStack">
-      <p>
+      <div className="panelActions">
         <Link href={`/${locale}/admin/bookings`} className="secondaryButton">
           {t(locale, 'admin.bookingDetail.backToList')}
         </Link>
-      </p>
+        <Link
+          href={`/${locale}/admin/tours/${encodeURIComponent(booking.productId)}`}
+          className="secondaryButton"
+          data-testid="booking-open-tour-link"
+        >
+          {t(locale, 'admin.bookingDetail.openTourLink')}
+        </Link>
+        <Link
+          href={`/${locale}/admin/tours/${encodeURIComponent(booking.productId)}?tab=departures`}
+          className="secondaryButton"
+          data-testid="booking-open-departures-link"
+        >
+          {t(locale, 'admin.bookingDetail.openDeparturesLink')}
+        </Link>
+      </div>
 
       <section className="widgetCard">
         <div className="bookingCardTop">

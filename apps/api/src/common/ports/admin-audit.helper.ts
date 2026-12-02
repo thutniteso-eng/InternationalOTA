@@ -1,4 +1,10 @@
+import type { DatabaseClient } from '@internationalota/db';
+import type { AdminAuditRecordInput } from '@internationalota/shared';
 import { type Logger, ServiceUnavailableException } from '@nestjs/common';
+
+export interface AdminAuditTxPort {
+  recordAudit(tx: Pick<DatabaseClient, 'insert'>, input: AdminAuditRecordInput): Promise<void>;
+}
 
 /**
  * Enforces fail-closed semantics on ADMIN_AUDIT_PORT (SOLUTION_ARCHITECTURE.md).

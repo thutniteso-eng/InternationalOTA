@@ -1,5 +1,6 @@
 import type { ProductKind, ProductStatus } from '@internationalota/db';
 import type { PublicCancellationSummaryDto, PublicFromPriceDto } from '../pricing/index.js';
+import type { SupplierStatus } from '../supply/index.js';
 
 export interface GeoPoint {
   readonly lat: number;
@@ -30,9 +31,34 @@ export interface ProductImageDto {
   readonly alt: Record<string, string>;
 }
 
+export interface ProductImageHeadCheckResult {
+  readonly url: string;
+  readonly ok: boolean;
+  readonly statusCode: number | null;
+  readonly contentType: string | null;
+  readonly contentLengthBytes: number | null;
+  readonly warningCode: 'non_2xx' | 'invalid_content_type' | 'too_large' | 'fetch_failed' | null;
+  readonly message: string | null;
+}
+
+export interface SetProductImagesResult {
+  readonly images: readonly ProductImageDto[];
+  readonly warnings: readonly ProductImageHeadCheckResult[];
+}
+
+export interface ProductPublishChecklistDto {
+  readonly supplierActive: boolean;
+  readonly missingLocales: readonly string[];
+  readonly hasLocation: boolean;
+  readonly hasTimeZone: boolean;
+  readonly readyToPublish: boolean;
+}
+
 export interface AdminCatalogProductDto {
   readonly id: string;
   readonly supplierId: string;
+  readonly supplierName?: string | null;
+  readonly supplierStatus?: SupplierStatus | null;
   readonly kind: ProductKind;
   readonly status: ProductStatus;
   readonly countryAlpha2: string;
@@ -44,8 +70,44 @@ export interface AdminCatalogProductDto {
   readonly publishedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly titleVi?: string | null;
+  readonly titleEn?: string | null;
+  readonly slugVi?: string | null;
+  readonly slugEn?: string | null;
+  readonly nextDepartureAt?: string | null;
+  readonly fromPrice?: PublicFromPriceDto | null;
+  readonly publishChecklist?: ProductPublishChecklistDto;
   readonly translations?: readonly ProductTranslationDto[];
   readonly images?: readonly ProductImageDto[];
+}
+
+export interface SlugifyResponseDto {
+  readonly text: string;
+  readonly locale: string;
+  readonly slug: string;
+  readonly available: boolean;
+}
+
+export interface ReferenceCountryDto {
+  readonly alpha2: string;
+  readonly nameEn: string;
+}
+
+export interface ReferenceTimeZoneDto {
+  readonly name: string;
+  readonly countryAlpha2: string | null;
+}
+
+export interface ReferenceCurrencyDto {
+  readonly code: string;
+  readonly minorUnits: number | null;
+  readonly nameEn: string;
+}
+
+export interface AdminReferenceDataDto {
+  readonly countries: readonly ReferenceCountryDto[];
+  readonly timeZones: readonly ReferenceTimeZoneDto[];
+  readonly currencies: readonly ReferenceCurrencyDto[];
 }
 
 export interface PublicProductImage {
@@ -103,6 +165,7 @@ export interface CreateProductInput {
   readonly meetingPointNote?: string | null;
   readonly timeZone?: string;
   readonly durationMinutes?: number | null;
+  readonly reason?: string | null;
 }
 
 export interface UpdateProductInput {
@@ -113,6 +176,7 @@ export interface UpdateProductInput {
   readonly meetingPointNote?: string | null;
   readonly timeZone?: string;
   readonly durationMinutes?: number | null;
+  readonly reason?: string | null;
 }
 
 export interface UpsertTranslationInput {
@@ -123,12 +187,14 @@ export interface UpsertTranslationInput {
   readonly highlights?: readonly string[];
   readonly inclusions?: readonly string[];
   readonly exclusions?: readonly string[];
+  readonly reason?: string | null;
 }
 
 export interface AdminListProductsOptions {
   readonly status?: string;
   readonly kind?: string;
   readonly supplierId?: string;
+  readonly q?: string;
   readonly cursor?: string;
   readonly limit?: number;
 }

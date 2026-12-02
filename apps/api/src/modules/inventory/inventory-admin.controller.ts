@@ -25,6 +25,7 @@ import type {
   CancelDepartureResult,
   GenerateDeparturesInput,
   GenerateDeparturesResult,
+  PreviewDeparturesResult,
   UpdateDepartureInput,
 } from './inventory.types.js';
 
@@ -34,14 +35,24 @@ import type {
 export class InventoryAdminController {
   constructor(private readonly inventoryService: InventoryService) {}
 
+  @Post('products/:productId/departures/preview')
+  @HttpCode(HttpStatus.OK)
+  async previewDepartures(
+    @Param('productId') productId: string,
+    @Body() body: GenerateDeparturesInput,
+  ): Promise<PreviewDeparturesResult> {
+    return this.inventoryService.previewDepartures(productId, body);
+  }
+
   @Post('products/:productId/departures/generate')
   @Idempotent()
   @HttpCode(HttpStatus.OK)
   async generateDepartures(
+    @CurrentPrincipal() principal: Principal,
     @Param('productId') productId: string,
-    @Body() body: GenerateDeparturesInput,
+    @Body() body: GenerateDeparturesInput & { reason?: string },
   ): Promise<GenerateDeparturesResult> {
-    return this.inventoryService.generateDepartures(productId, body);
+    return this.inventoryService.generateDepartures(productId, body, principal.userId, body.reason);
   }
 
   @Get('products/:productId/departures')
@@ -56,10 +67,11 @@ export class InventoryAdminController {
   @Patch('departures/:departureId')
   @Idempotent()
   async updateDeparture(
+    @CurrentPrincipal() principal: Principal,
     @Param('departureId') departureId: string,
     @Body() body: UpdateDepartureInput,
   ): Promise<AdminDepartureDto> {
-    return this.inventoryService.updateDeparture(departureId, body);
+    return this.inventoryService.updateDeparture(departureId, body, principal.userId);
   }
 
   @Post('departures/:departureId/close')
@@ -89,5 +101,21 @@ export class InventoryAdminController {
   @HttpCode(HttpStatus.OK)
   async cancelDeparture(@Param('departureId') departureId: string): Promise<CancelDepartureResult> {
     return this.inventoryService.cancelDeparture(departureId);
+  }
+}
+
+@Controller('admin/products')
+@UseGuards(AuthGuard, RolesGuard)
+@Roles('admin', 'operator')
+export class InventoryProductPreviewController {
+  constructor(private readonly inventoryService: InventoryService) {}
+
+  @Post(':id/departures/preview')
+  @HttpCode(HttpStatus.OK)
+  async previewDepartures(
+    @Param('id') productId: string,
+    @Body() body: GenerateDeparturesInput,
+  ): Promise<PreviewDeparturesResult> {
+    return this.inventoryService.previewDepartures(productId, body);
   }
 }

@@ -5,6 +5,7 @@ import {
   grantRoleByEmail,
   seedReferenceData,
 } from '@internationalota/db';
+import { ADMIN_AUDIT_PORT } from '@internationalota/shared';
 import { type INestApplication, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -996,6 +997,12 @@ describe('Pricing & Cancellation Policy integration tests (P2-03)', () => {
         IdentityModule,
         SupplyModule,
         CatalogModule,
+      ],
+      providers: [
+        {
+          provide: ADMIN_AUDIT_PORT,
+          useValue: { recordAudit: () => Promise.resolve() },
+        },
       ],
     }).compile();
 

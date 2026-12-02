@@ -22,6 +22,8 @@ export type {
   GenerateDeparturesResult,
   InventoryDepartureCheckPort,
   InventoryDepartureQuoteTarget,
+  PreviewDepartureSampleItem,
+  PreviewDeparturesResult,
   PublicAvailabilityItem,
   PublicAvailabilityResponse,
   PublicAvailabilityStatus,
