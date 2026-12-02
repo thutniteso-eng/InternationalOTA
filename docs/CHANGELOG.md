@@ -42,3 +42,4 @@
 - 2026-11-28: P2-11 merged (PR #53). Phase 2 gate review written (reports/PHASE-2-GATE.md); recommends a release-readiness track before Phase 3.
 - 2026-11-29: Owner approved D-024 (R-phase; placeholder company; VNPay treated as registered; VPS/domain last). Added TASK-R-1 and TASK-R-2 specs.
 - 2026-11-29: R-1 merged (PR #56, accepted first pass). R-2 spec gains carry-overs F-a (no ephemeral key on staging) and F-b (min secret length).
+- 2026-12-03: R-2 merged (PR #58). CI had not triggered for PR #58 (reopened to trigger). Added TASK-R-3 spec.
