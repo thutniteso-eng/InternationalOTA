@@ -45,11 +45,20 @@ export function stripVietnameseToAscii(input: string): string {
     .trim();
 }
 
+/**
+ * Builds canonical ASCII `vnp_OrderInfo` strictly restricted to `[A-Za-z0-9 .,:#_-]`
+ * so Node `encodeURIComponent` and PHP `urlencode` produce identical VNPay signatures.
+ */
 export function buildVnpayOrderInfo(bookingReference: string, tourTitle?: string | null): string {
   const refPart = stripVietnameseToAscii(bookingReference);
   const titlePart = tourTitle ? stripVietnameseToAscii(tourTitle) : '';
   const raw = titlePart ? `Thanh toan ${refPart} - ${titlePart}` : `Thanh toan ${refPart}`;
-  return raw.slice(0, VNPAY_MAX_ORDER_INFO_LEN).trim();
+  return raw
+    .replace(/[^A-Za-z0-9 .,:#_-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, VNPAY_MAX_ORDER_INFO_LEN)
+    .trim();
 }
 
 export function sanitizeVnpayIpAddr(rawIp?: string | null): string {

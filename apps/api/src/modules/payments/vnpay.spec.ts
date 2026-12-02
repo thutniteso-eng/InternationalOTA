@@ -39,11 +39,14 @@ import {
   attemptIdToVnpTxnRef,
   buildVnpayHashData,
   buildVnpayOrderInfo,
+  computeVnpayExpireDate,
   formatVnpayDateGmt7,
   hmacSha512Hex,
+  sanitizeVnpayIpAddr,
   signVnpayQueryParams,
   toVnpayAmount,
   verifyVnpayQuerySignature,
+  VNPAY_VERSION,
 } from './vnpay-crypto.js';
 import { assertValidVnpayProductionUrls, VnpayPaymentProvider } from './vnpay-payment.provider.js';
 
@@ -60,17 +63,45 @@ function futureUtcDateString(daysAhead: number): string {
   return new Date(Date.now() + daysAhead * 86_400_000).toISOString().slice(0, 10);
 }
 
+function phpUrlEncode(input: string): string {
+  const bytes = Buffer.from(input, 'utf8');
+  let out = '';
+  for (const b of bytes) {
+    if (b === 0x20) {
+      out += '+';
+    } else if (
+      (b >= 0x41 && b <= 0x5a) ||
+      (b >= 0x61 && b <= 0x7a) ||
+      (b >= 0x30 && b <= 0x39) ||
+      b === 0x5f ||
+      b === 0x2d ||
+      b === 0x2e
+    ) {
+      out += String.fromCharCode(b);
+    } else {
+      out += `%${b.toString(16).toUpperCase().padStart(2, '0')}`;
+    }
+  }
+  return out;
+}
+
+function buildPhpUrlencodedHashData(params: Readonly<Record<string, string>>): string {
+  const entries = Object.entries(params)
+    .filter(([k, v]) => k && k !== 'vnp_SecureHash' && k !== 'vnp_SecureHashType' && v.length > 0)
+    .map(([k, v]) => [phpUrlEncode(k), phpUrlEncode(v)] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return entries.map(([k, v]) => `${k}=${v}`).join('&');
+}
+
 describe('VNPay PaymentProvider Adapter & Simulator (TASK-R-2)', () => {
   describe('AC1 & Mutation (a),(b): Canonical signature vectors, Vietnamese stripping, bigint x100, and GMT+7 dates', () => {
     it('computes exact hashData and HMAC-SHA512 for fixed vector with Vietnamese diacritics, spaces, and special characters', () => {
       const strippedInfo = buildVnpayOrderInfo(
         'PQ-VEC001',
-        'Đặt tour Phú Quốc: Đảo Ngọc & Hòn Thơm (50%)',
+        'Đặt tour Phú Quốc: Đảo Ngọc - Hòn Thơm #1',
       );
-      expect(strippedInfo).toBe(
-        'Thanh toan PQ-VEC001 - Dat tour Phu Quoc: Dao Ngoc & Hon Thom (50%)',
-      );
-      expect(strippedInfo).toMatch(/^[\x20-\x7E]+$/);
+      expect(strippedInfo).toBe('Thanh toan PQ-VEC001 - Dat tour Phu Quoc: Dao Ngoc - Hon Thom #1');
+      expect(strippedInfo).toMatch(/^[A-Za-z0-9 .,:#_-]+$/);
       expect(strippedInfo.length).toBeLessThanOrEqual(255);
 
       const amountVnp = toVnpayAmount(1_250_000n, 'VND');
@@ -101,7 +132,7 @@ describe('VNPay PaymentProvider Adapter & Simulator (TASK-R-2)', () => {
         '&vnp_ExpireDate=20261205094500' +
         '&vnp_IpAddr=203.113.152.10' +
         '&vnp_Locale=vn' +
-        '&vnp_OrderInfo=Thanh+toan+PQ-VEC001+-+Dat+tour+Phu+Quoc%3A+Dao+Ngoc+%26+Hon+Thom+(50%25)' +
+        '&vnp_OrderInfo=Thanh+toan+PQ-VEC001+-+Dat+tour+Phu+Quoc%3A+Dao+Ngoc+-+Hon+Thom+%231' +
         '&vnp_OrderType=other' +
         '&vnp_ReturnUrl=https%3A%2F%2Fstaging.example.com%2Fpayments%2Fvnpay%2Freturn' +
         '&vnp_TmnCode=STGVNPAY01' +
@@ -117,7 +148,7 @@ describe('VNPay PaymentProvider Adapter & Simulator (TASK-R-2)', () => {
       expect(signed.secureHash).toBe(expectedMac);
       // Independently verified with: printf '%s' "$HASH_DATA" | openssl dgst -sha512 -hmac 'VNPAYTESTSECRETKEYR2VNPAY1234567890'
       expect(signed.secureHash).toBe(
-        'b1146615e2d7f59e51484b719c27b9df25334229681f34b7ee7df8f313850da837aa7e00714444332267bf3c4d3e94931badaf1535a34e3851aaffd24418500b',
+        '1b0ae32753555bab21dc124b1a0a00d53d12bdff13c05543805849833abe1b5793524e9bf763c1f9135719bc6bcaf42a16fead23b24049ad339a41c42da53591',
       );
 
       expect(
@@ -135,6 +166,81 @@ describe('VNPay PaymentProvider Adapter & Simulator (TASK-R-2)', () => {
 
       // GMT+7 timezone conversion check (UTC 01:00 -> GMT+7 08:00)
       expect(formatVnpayDateGmt7(new Date('2026-12-05T01:02:03.000Z'))).toBe('20261205080203');
+    });
+
+    it('R1: restricts buildVnpayOrderInfo to [A-Za-z0-9 .,:#_-] and strips ( ) ! quote * ~ and accents', () => {
+      const sanitized = buildVnpayOrderInfo(
+        'PQ-R1SAFE',
+        "Tour cano (4 đảo) – Nam! 'Hòn Thơm' *VIP* ~ 50% & ăn tối [Đặc biệt]",
+      );
+      expect(sanitized).toBe(
+        'Thanh toan PQ-R1SAFE - Tour cano 4 dao Nam Hon Thom VIP 50 an toi Dac biet',
+      );
+      expect(sanitized).toMatch(/^[A-Za-z0-9 .,:#_-]+$/);
+      expect(sanitized).not.toMatch(/\s{2,}/);
+      expect(sanitized.length).toBeLessThanOrEqual(255);
+    });
+
+    it('R1 property: encodeURIComponent+plus and PHP urlencode produce byte-for-byte identical hashData for every generated payment URL (500 cases)', () => {
+      let state = 0x517cc1b7;
+      const nextInt = (max: number): number => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return state % max;
+      };
+
+      const trickyAlphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:#_-()!'*~&%+/=?@$[]{}đĐăâêôơưàáảãạềếệòóỏõọùúủũụ–—🐠🌴";
+      const hosts = [
+        'https://staging.example.com',
+        'https://pastor-sublime-afford.trycloudflare.com',
+        'http://127.0.0.1:4000',
+        'https://ota-prod.phuquoc.vn:8443',
+      ];
+      const ips = [
+        null,
+        '::1',
+        '::ffff:203.113.10.25',
+        '10.20.30.40',
+        '2402:800:63e4:e777:dc18:a01e:efe2:cda8',
+      ];
+
+      for (let i = 0; i < 500; i += 1) {
+        const titleLen = i === 0 ? 48 : nextInt(180);
+        let rawTitle = i === 0 ? "Tour cano (4 đảo) – Nam! 'Hòn Thơm' *VIP* ~" : '';
+        for (let c = rawTitle.length; c < titleLen; c += 1) {
+          rawTitle += trickyAlphabet[nextInt(trickyAlphabet.length)]!;
+        }
+
+        const refSuffix = `${i.toString(36).toUpperCase().padStart(4, '0')}A1`;
+        const orderInfo = buildVnpayOrderInfo(`PQ-${refSuffix}`, rawTitle);
+        expect(orderInfo).toMatch(/^[A-Za-z0-9 .,:#_-]+$/);
+
+        const now = new Date(Date.UTC(2026, 11, 1 + nextInt(28), nextInt(24), nextInt(60), 0));
+        const holdExpires = new Date(now.getTime() + (120 + nextInt(1800)) * 1000);
+        const attemptHex = i.toString(16).padStart(8, '0');
+        const params = {
+          vnp_Version: VNPAY_VERSION,
+          vnp_Command: 'pay',
+          vnp_TmnCode: `TMNVN${nextInt(999).toString().padStart(3, '0')}`,
+          vnp_Amount: toVnpayAmount(BigInt(100_000 + nextInt(25_000_000)), 'VND').toString(),
+          vnp_CurrCode: 'VND',
+          vnp_TxnRef: attemptIdToVnpTxnRef(`01950000-0000-7000-8000-0000${attemptHex}`),
+          vnp_OrderInfo: orderInfo,
+          vnp_OrderType: 'other',
+          vnp_Locale: i % 2 === 0 ? 'vn' : 'en',
+          vnp_ReturnUrl: `${hosts[i % hosts.length]!}/payments/vnpay/return`,
+          vnp_IpAddr: sanitizeVnpayIpAddr(ips[i % ips.length]),
+          vnp_CreateDate: formatVnpayDateGmt7(now),
+          vnp_ExpireDate: formatVnpayDateGmt7(computeVnpayExpireDate(now, holdExpires)),
+        };
+
+        const nodeHashData = buildVnpayHashData(params);
+        const phpHashData = buildPhpUrlencodedHashData(params);
+        expect(nodeHashData).toBe(phpHashData);
+        expect(hmacSha512Hex(VNPAY_FIXED_TEST_SECRET, nodeHashData)).toBe(
+          hmacSha512Hex(VNPAY_FIXED_TEST_SECRET, phpHashData),
+        );
+      }
     });
   });
 
