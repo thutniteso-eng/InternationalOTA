@@ -51,7 +51,8 @@ D-018: verified email required before payment. D-020: external integrations via 
 |---|---|
 | R-1 Platform settings + encrypted provider secrets | MERGED #56 |
 | R-2 VNPay adapter + protocol simulator (+F-a, F-b) | MERGED #58 (after R1 OrderInfo charset) |
-| R-3 Admin console: suppliers, tours, prices, departures | READY — spec in implementation/tasks |
+| R-3 Admin console: suppliers, tours, prices, departures | MERGED #60 (after R1 SSRF fix) |
+| R-4 Legal pages + recorded consent | READY — spec in implementation/tasks |
 | R-3…R-6 | planned (MASTER_ROADMAP) |
 
 
