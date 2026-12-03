@@ -97,11 +97,22 @@ async function main() {
   console.log(`[e2e-demo2] Target BASE_URL=${BASE_URL}`);
   console.log(`[e2e-demo2] Target MAILPIT_URL=${MAILPIT_URL}`);
 
-  // 1. Sign up & request email verification
+  // 1. Fetch active legal versions, sign up & request email verification
+  const legalRes = await http(`${BASE_URL}/api/public/legal/current?locale=vi`);
+  assert(legalRes.status === 200, `public legal/current failed: ${legalRes.status}`);
+  const legalData = await legalRes.json();
+  const legalVersions = legalData.versions;
+
   const signUpRes = await http(`${BASE_URL}/api/auth/sign-up/email`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, name }),
+    body: JSON.stringify({
+      email,
+      password,
+      name,
+      locale: 'vi',
+      acceptedDocs: { terms: legalVersions.terms, privacy: legalVersions.privacy },
+    }),
   });
   if (signUpRes.status !== 200) {
     throw new Error(`sign-up failed: ${signUpRes.status} ${await signUpRes.text()}`);
@@ -211,6 +222,11 @@ async function main() {
       pax: { adult: 1, child: 0, infant: 0 },
       contact: { name, email, phone: '+84901234567', locale: 'vi' },
       expectedSnapshotHash: chosenQuote.snapshotHash,
+      acceptedDocs: {
+        terms: legalVersions.terms,
+        privacy: legalVersions.privacy,
+        cancellation_refund: legalVersions.cancellation_refund,
+      },
     }),
   });
   if (holdRes.status !== 201) {

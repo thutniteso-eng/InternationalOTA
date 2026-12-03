@@ -97,7 +97,7 @@ describe('Admin Catalog & Operations API Hardening (TASK-R-3 AC1-AC4)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': forwardedIp,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(signUp.status).toBe(200);
 

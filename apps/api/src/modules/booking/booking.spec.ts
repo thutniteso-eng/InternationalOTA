@@ -102,7 +102,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': forwardedIp,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(signUpRes.status).toBe(200);
 
@@ -408,6 +408,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
               locale: 'vi',
             },
             expectedSnapshotHash: quote.snapshotHash,
+            acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
           }),
         });
         return {
@@ -457,6 +458,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         locale: 'en',
       },
       expectedSnapshotHash: quote.snapshotHash,
+      acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
     };
 
     const sameKey = nextIdemKey();
@@ -553,6 +555,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: quoteV1.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(res.status).toBe(409);
@@ -595,6 +598,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: errBody.quote!.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(closedRes.status).toBe(422);
@@ -628,6 +632,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         locale: 'vi',
       },
       expectedSnapshotHash: quoteTwoAdults.snapshotHash,
+      acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
     });
     expect(single.ok).toBe(true);
     if (!single.ok) return;
@@ -673,6 +678,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'en',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       });
       expect(created.ok).toBe(true);
       if (created.ok) dueIds.push(created.booking.id);
@@ -723,6 +729,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         locale: 'en',
       },
       expectedSnapshotHash: quoteTwoAdults.snapshotHash,
+      acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
     });
     expect(atomicHold.ok).toBe(true);
     if (!atomicHold.ok) return;
@@ -773,6 +780,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       });
       expect(hold.ok).toBe(true);
       if (!hold.ok) return;
@@ -844,6 +852,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         locale: 'en',
       },
       expectedSnapshotHash: quote.snapshotHash,
+      acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
     });
     expect(hold.ok).toBe(true);
     if (!hold.ok) return;
@@ -962,6 +971,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         locale: 'en',
       },
       expectedSnapshotHash: quote.snapshotHash,
+      acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
     });
     expect(hold.ok).toBe(true);
     if (!hold.ok) return;
@@ -1182,6 +1192,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
         locale: 'vi',
       },
       expectedSnapshotHash: quote.snapshotHash,
+      acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
     });
     expect(validHold.ok).toBe(true);
   });
@@ -1211,6 +1222,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(unverifiedHold.status).toBe(201);
@@ -1318,6 +1330,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'en',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(holdForConf.status).toBe(201);
@@ -1355,6 +1368,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'en',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(expHoldRes.status).toBe(201);
@@ -1389,6 +1403,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
             locale: 'en',
           },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       });
       expect(r.status).toBe(201);
@@ -1413,6 +1428,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'en',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(fourthRes.status).toBe(409);
@@ -1440,6 +1456,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
           locale: 'en',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(retryAfterCancel.status).toBe(201);
@@ -1467,6 +1484,7 @@ describe('Booking aggregate, state machine & expiring holds (P2-04)', () => {
               locale: 'vi',
             },
             expectedSnapshotHash: quote.snapshotHash,
+            acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
           }),
         });
         return { status: r.status, body: (await r.json()) as { code?: string } };

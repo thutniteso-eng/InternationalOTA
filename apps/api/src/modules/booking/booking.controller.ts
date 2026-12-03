@@ -27,6 +27,7 @@ interface CreateHoldRequestBody {
   pax: { adult: number; child?: number; infant?: number };
   contact: BookingContactInput;
   expectedSnapshotHash: string;
+  acceptedDocs?: unknown;
 }
 
 @Controller()
@@ -43,6 +44,9 @@ export class BookingController {
     @Req() req: Request,
   ): Promise<HoldBookingResponseDto> {
     const acceptLanguage = req.headers['accept-language'];
+    const rawIp = (req as Request & { clientIp?: string }).clientIp ?? null;
+    const rawUserAgent =
+      typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null;
     return this.bookingService.createHoldHttp({
       customerUserId: principal.userId,
       departureId: body?.departureId,
@@ -53,6 +57,9 @@ export class BookingController {
       },
       contact: body?.contact,
       expectedSnapshotHash: body?.expectedSnapshotHash,
+      acceptedDocs: body?.acceptedDocs,
+      rawIp,
+      rawUserAgent,
       ...(acceptLanguage !== undefined ? { acceptLanguage } : {}),
     });
   }

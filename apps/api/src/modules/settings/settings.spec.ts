@@ -175,7 +175,12 @@ describe('Settings Encryption & Platform Configuration (R-1)', () => {
       const su = await fetch(`${baseUrl}/api/auth/sign-up/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, name }),
+        body: JSON.stringify({
+          email,
+          password,
+          name,
+          acceptedDocs: { terms: 1, privacy: 1 },
+        }),
       });
       expect(su.status).toBe(200);
       await db.execute(
@@ -425,6 +430,7 @@ describe('Settings Encryption & Platform Configuration (R-1)', () => {
             locale: 'vi',
           },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       });
       expect(hRes.status).toBe(201);

@@ -10,12 +10,19 @@ import {
   identityVerifications,
   isValidIdentityRole,
 } from '@internationalota/db';
-import { resolveAppEnv } from '@internationalota/shared';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { betterAuth } from 'better-auth';
+import { BUILTIN_LOCALES, getDefaultLocale, negotiateLocale } from '@internationalota/i18n';
+import { LEGAL_CONSENT_PORT, type LegalConsentPort, resolveAppEnv } from '@internationalota/shared';
+import { Inject, Injectable, Logger, type OnModuleInit, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { APIError, betterAuth } from 'better-auth';
+import { createAuthMiddleware } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import type { RequestHandler } from 'express';
+import {
+  getPendingSignUpLegalConsent,
+  setPendingSignUpLegalConsent,
+} from '../../common/observability/request-context.js';
 import { DRIZZLE_DB } from '../../database/database.module.js';
 import { EMAIL_SENDER, type EmailSender, LogOnlyEmailSender } from './email-sender.interface.js';
 import { derivePrincipalKind, type Principal, type Role } from './identity.types.js';
@@ -57,6 +64,7 @@ function createAuthInstance(params: {
   trustedOrigins: string[];
   useSecureCookies: boolean;
   emailSender: EmailSender;
+  getLegalConsentPort: () => LegalConsentPort | null;
 }) {
   return betterAuth({
     secret: params.secret,
@@ -113,6 +121,51 @@ function createAuthInstance(params: {
         ipAddressHeaders: ['x-resolved-client-ip'],
       },
     },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/sign-up/email') {
+          return;
+        }
+        const legalPort = params.getLegalConsentPort();
+        if (!legalPort) {
+          throw new APIError('SERVICE_UNAVAILABLE', {
+            code: 'LEGAL_UNAVAILABLE',
+            message: 'Legal consent service is unavailable; registration refused.',
+          });
+        }
+        const rawBody = (ctx.body ?? {}) as Record<string, unknown>;
+        const acceptLang = ctx.headers?.get('accept-language') ?? undefined;
+        const bodyLocale = typeof rawBody['locale'] === 'string' ? rawBody['locale'] : undefined;
+        const resolvedLocale = negotiateLocale(
+          bodyLocale ?? acceptLang,
+          BUILTIN_LOCALES,
+          getDefaultLocale(),
+        );
+        const validation = await legalPort.validateSignUpConsent({
+          acceptedDocs: rawBody['acceptedDocs'],
+          locale: resolvedLocale,
+        });
+        if (!validation.ok) {
+          if (validation.reason === 'stale') {
+            throw new APIError('CONFLICT', {
+              code: 'legal_version_changed',
+              message:
+                'Legal document versions have changed. Please review and accept the latest versions.',
+            });
+          }
+          throw new APIError('UNPROCESSABLE_ENTITY', {
+            code: 'LEGAL_CONSENT_REQUIRED',
+            message: 'Acceptance of Terms of Use and Privacy Policy is required.',
+          });
+        }
+        setPendingSignUpLegalConsent({
+          locale: validation.locale,
+          acceptedVersions: validation.acceptedVersions,
+          rawIp: ctx.headers?.get('x-resolved-client-ip') ?? null,
+          rawUserAgent: ctx.headers?.get('user-agent') ?? null,
+        });
+      }),
+    },
     databaseHooks: {
       user: {
         create: {
@@ -124,6 +177,18 @@ function createAuthInstance(params: {
                 role: 'customer',
               })
               .onConflictDoNothing();
+
+            const legalPort = params.getLegalConsentPort();
+            const pendingConsent = getPendingSignUpLegalConsent();
+            if (legalPort && pendingConsent) {
+              await legalPort.recordSignUpConsents({
+                userId: user.id,
+                locale: pendingConsent.locale,
+                acceptedVersions: pendingConsent.acceptedVersions,
+                rawIp: pendingConsent.rawIp,
+                rawUserAgent: pendingConsent.rawUserAgent,
+              });
+            }
           },
         },
       },
@@ -138,14 +203,16 @@ function createAuthInstance(params: {
  * Nothing from `better-auth` is exposed in public method signatures.
  */
 @Injectable()
-export class IdentityService {
+export class IdentityService implements OnModuleInit {
   private readonly logger = new Logger(IdentityService.name);
   private readonly auth: ReturnType<typeof createAuthInstance>;
   private readonly nodeHandler: ReturnType<typeof toNodeHandler>;
+  private legalConsentPort: LegalConsentPort | null = null;
 
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: DatabaseClient,
     @Optional() @Inject(EMAIL_SENDER) private readonly emailSender?: EmailSender,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {
     const appEnv = resolveAppEnv();
 
@@ -205,9 +272,23 @@ export class IdentityService {
       trustedOrigins,
       useSecureCookies,
       emailSender: activeSender,
+      getLegalConsentPort: () => this.legalConsentPort,
     });
 
     this.nodeHandler = toNodeHandler(this.auth);
+  }
+
+  onModuleInit(): void {
+    if (!this.moduleRef) {
+      return;
+    }
+    try {
+      this.legalConsentPort = this.moduleRef.get<LegalConsentPort>(LEGAL_CONSENT_PORT, {
+        strict: false,
+      });
+    } catch {
+      this.legalConsentPort = null;
+    }
   }
 
   /**

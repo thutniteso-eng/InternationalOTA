@@ -119,7 +119,7 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': forwardedIp,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(signUpRes.status).toBe(200);
 
@@ -309,6 +309,7 @@ describe('Checkout saga & Mock PSP adapter (P2-05)', () => {
           locale,
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(res.status).toBe(201);

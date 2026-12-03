@@ -183,6 +183,20 @@
       "when": 1796226546361,
       "tag": "0025_great_mystique",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796291219664,
+      "tag": "0026_jittery_valkyrie",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796291233763,
+      "tag": "0027_legal_immutability_and_seed",
+      "breakpoints": true
     }
   ]
 }

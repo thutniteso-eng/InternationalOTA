@@ -143,6 +143,8 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     let errorCode: string | undefined;
     let missing: string[] | undefined;
     let quote: unknown;
+    let currentVersions: Readonly<Record<string, number>> | undefined;
+    let unknownPlaceholders: string[] | undefined;
 
     if (exception instanceof LedgerError) {
       const mapped = mapLedgerError(exception, locale);
@@ -194,6 +196,19 @@ export class ProblemDetailsFilter implements ExceptionFilter {
           }
           if (typeof resObj['quote'] === 'object' && resObj['quote'] !== null) {
             quote = resObj['quote'];
+          }
+          if (
+            typeof resObj['currentVersions'] === 'object' &&
+            resObj['currentVersions'] !== null &&
+            !Array.isArray(resObj['currentVersions'])
+          ) {
+            currentVersions = resObj['currentVersions'] as Readonly<Record<string, number>>;
+          }
+          if (
+            Array.isArray(resObj['unknownPlaceholders']) &&
+            resObj['unknownPlaceholders'].every((item) => typeof item === 'string')
+          ) {
+            unknownPlaceholders = resObj['unknownPlaceholders'];
           }
         }
 
@@ -305,6 +320,8 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       ...(status < 500 && errorCode ? { code: errorCode, i18nKey: errorCode } : {}),
       ...(status < 500 && missing ? { missing } : {}),
       ...(status < 500 && quote !== undefined ? { quote } : {}),
+      ...(status < 500 && currentVersions !== undefined ? { currentVersions } : {}),
+      ...(status < 500 && unknownPlaceholders ? { unknownPlaceholders } : {}),
       ...(requestId ? { requestId } : {}),
     });
   }

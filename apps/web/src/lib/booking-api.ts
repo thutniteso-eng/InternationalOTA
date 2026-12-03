@@ -142,6 +142,11 @@ export type HoldSubmitFailure =
       readonly message: string;
     }
   | { readonly kind: 'too_many_active_holds'; readonly message: string }
+  | {
+      readonly kind: 'legal_version_changed';
+      readonly message: string;
+      readonly currentVersions?: Readonly<Record<string, number>>;
+    }
   | { readonly kind: 'unauthenticated' }
   | { readonly kind: 'error'; readonly message: string };
 
@@ -336,11 +341,19 @@ export function classifyHoldError(
     readonly code?: string;
     readonly errorCode?: string;
     readonly quote?: PublicQuoteResponse;
+    readonly currentVersions?: Readonly<Record<string, number>>;
   };
   const code = rec.code ?? rec.errorCode;
 
   if (status === 409 && code === 'price_changed' && rec.quote) {
     return { kind: 'price_changed', quote: rec.quote };
+  }
+  if (status === 409 && code === 'legal_version_changed') {
+    return {
+      kind: 'legal_version_changed',
+      message: t(locale, 'legal.consent.versionChangedNotice'),
+      ...(rec.currentVersions ? { currentVersions: rec.currentVersions } : {}),
+    };
   }
 
   const resolveMsg = (preferredKey: string): string => {
@@ -351,6 +364,8 @@ export function classifyHoldError(
       too_many_active_holds: 'booking.hold.tooManyActiveHolds',
       email_not_verified: 'booking.hold.emailNotVerified',
       price_changed: 'booking.hold.priceChanged',
+      'legal.consent_required': 'legal.errors.consentRequired',
+      legal_version_changed: 'legal.consent.versionChangedNotice',
     };
     const keyToUse = (code && mappedByCode[code]) ?? preferredKey;
     if (rec.i18nKey && rec.i18nKey.includes('.')) {

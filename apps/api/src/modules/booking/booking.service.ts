@@ -22,6 +22,8 @@ import { assertSupportedCurrency, createMoney } from '@internationalota/money';
 import {
   BOOKING_ADMIN_NOTIFICATION_PORT,
   BOOKING_ADMIN_PAYMENT_PORT,
+  LEGAL_CONSENT_PORT,
+  type LegalConsentPort,
   type ReconciliationFinding,
   resolveAppEnv,
 } from '@internationalota/shared';
@@ -31,6 +33,7 @@ import {
   Logger,
   type OnModuleInit,
   Optional,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
@@ -314,6 +317,7 @@ export class BookingService
   private confirmedCancellationPort: ConfirmedBookingCancellationPort | null = null;
   private adminPaymentPort: BookingAdminPaymentPort | null = null;
   private adminNotificationPort: BookingAdminNotificationPort | null = null;
+  private legalConsentPort: LegalConsentPort | null = null;
   private jobQueueService: JobQueueService | null = null;
 
   constructor(
@@ -369,6 +373,13 @@ export class BookingService
       );
     } catch {
       this.adminNotificationPort = null;
+    }
+    try {
+      this.legalConsentPort = this.moduleRef.get<LegalConsentPort>(LEGAL_CONSENT_PORT, {
+        strict: false,
+      });
+    } catch {
+      this.legalConsentPort = null;
     }
   }
 
@@ -544,6 +555,18 @@ export class BookingService
   async createHold(input: CreateHoldInput): Promise<CreateHoldResult> {
     const validated = this.validateHoldInput(input);
 
+    if (!this.legalConsentPort) {
+      throw new ServiceUnavailableException({
+        message: 'Legal consent service is unavailable; booking refused.',
+        i18nKey: 'http.503.title',
+        errorCode: 'legal.consent.unavailable',
+      });
+    }
+    const acceptedLegalVersions = await this.legalConsentPort.validateBookingConsentsOrThrow({
+      acceptedDocs: input.acceptedDocs,
+      locale: validated.contactLocale,
+    });
+
     // 1. Re-quote via pricing (READ ONLY)
     const quoteRes = await this.pricingService.quote({
       departureId: validated.departureId,
@@ -673,6 +696,15 @@ export class BookingService
             reason: allocOutcome.status,
           });
         }
+
+        await this.legalConsentPort!.recordBookingConsents(tx, {
+          bookingId: insertedRow.id,
+          locale: validated.contactLocale,
+          acceptedVersions: acceptedLegalVersions,
+          tourPolicyVersion: snapshot.cancellationPolicyVersion,
+          rawIp: input.rawIp ?? null,
+          rawUserAgent: input.rawUserAgent ?? null,
+        });
 
         await this.outboxService.enqueue(tx, {
           aggregateType: 'booking',
@@ -1637,11 +1669,16 @@ export class BookingService
       ? await this.adminNotificationPort.getEmailsForBooking(row.id)
       : [];
 
+    const legalConsents = this.legalConsentPort
+      ? await this.legalConsentPort.getConsentsForBooking(row.id)
+      : [];
+
     return {
       ...toBookingDetailDto(row, events.map(toBookingEventDto), payment, refund),
       attempts: paymentRecords.attempts,
       refunds: paymentRecords.refunds,
       emails,
+      legalConsents,
     };
   }
 

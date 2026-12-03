@@ -141,7 +141,7 @@ describe('Ops Daily Reconciliation & Minimal Admin Console (P2-10)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': ip,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(su.status).toBe(200);
 
@@ -235,6 +235,7 @@ describe('Ops Daily Reconciliation & Minimal Admin Console (P2-10)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(holdRes.status).toBe(201);
@@ -464,6 +465,7 @@ describe('Ops Daily Reconciliation & Minimal Admin Console (P2-10)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: dblQuote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const dblHold = (await dblHoldRes.json()) as HoldBookingResponseDto;
@@ -527,6 +529,7 @@ describe('Ops Daily Reconciliation & Minimal Admin Console (P2-10)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: dblQuote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const lateHold = (await lateHoldRes.json()) as HoldBookingResponseDto;
@@ -893,6 +896,7 @@ describe('Ops Daily Reconciliation & Minimal Admin Console (P2-10)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: q.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const hold = (await holdRes.json()) as HoldBookingResponseDto;

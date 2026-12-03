@@ -8,6 +8,8 @@ import {
 } from '@internationalota/i18n';
 import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import type { BookingAcceptedDocs } from '@internationalota/shared';
+import { DEFAULT_BOOKING_LEGAL_VERSIONS, fetchBrowserPublicLegalCurrent } from '@/lib/legal-api';
 import { PriceChangedPanel } from '@/components/PriceChangedPanel';
 import { VerifyEmailBanner } from '@/components/VerifyEmailBanner';
 import { fetchBrowserSession, type AuthSession } from '@/lib/auth-client';
@@ -62,6 +64,11 @@ export function BookingCheckoutClient({
   const [unavailableError, setUnavailableError] = useState<string | null>(null);
   const [tooManyHoldsError, setTooManyHoldsError] = useState<string | null>(null);
   const [genericError, setGenericError] = useState<string | null>(null);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const [legalVersions, setLegalVersions] = useState<BookingAcceptedDocs>(
+    DEFAULT_BOOKING_LEGAL_VERSIONS,
+  );
+  const [legalConsentError, setLegalConsentError] = useState<string | null>(null);
 
   const pendingKeyRef = useRef<PendingAttemptKey | null>(null);
 
@@ -73,7 +80,10 @@ export function BookingCheckoutClient({
   useEffect(() => {
     let active = true;
     async function init(): Promise<void> {
-      const sess = await fetchBrowserSession();
+      const [sess, currentLegal] = await Promise.all([
+        fetchBrowserSession(),
+        fetchBrowserPublicLegalCurrent(locale),
+      ]);
       if (!active) {
         return;
       }
@@ -83,12 +93,21 @@ export function BookingCheckoutClient({
         setName((cur) => cur || sess.user.name || '');
         setEmail((cur) => cur || sess.user.email || '');
       }
+      if (currentLegal?.versions) {
+        setLegalVersions({
+          terms: currentLegal.versions.terms || DEFAULT_BOOKING_LEGAL_VERSIONS.terms,
+          privacy: currentLegal.versions.privacy || DEFAULT_BOOKING_LEGAL_VERSIONS.privacy,
+          cancellation_refund:
+            currentLegal.versions.cancellation_refund ||
+            DEFAULT_BOOKING_LEGAL_VERSIONS.cancellation_refund,
+        });
+      }
     }
     void init();
     return () => {
       active = false;
     };
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     if (!productId) {
@@ -140,10 +159,15 @@ export function BookingCheckoutClient({
   }, [departureId, productId, pax.adult, pax.child, pax.infant, locale]);
 
   async function submitHoldWithQuote(activeQuote: PublicQuoteResponse): Promise<void> {
+    if (!legalAccepted) {
+      setLegalConsentError(t(locale, 'legal.consent.bookingRequiredError'));
+      return;
+    }
     if (!isValidE164Phone(phone)) {
       setPhoneError(t(locale, 'demo.book.phoneInvalid'));
       return;
     }
+    setLegalConsentError(null);
     setPhoneError(null);
     setSubmitting(true);
     setUnavailableError(null);
@@ -160,6 +184,7 @@ export function BookingCheckoutClient({
         locale,
       },
       expectedSnapshotHash: activeQuote.snapshotHash,
+      acceptedDocs: legalVersions,
     };
     const signature = JSON.stringify(payload);
     // Reuse the same Idempotency-Key only across network retries of the exact same payload;
@@ -200,6 +225,29 @@ export function BookingCheckoutClient({
       }
       if (outcome.kind === 'price_changed') {
         setPriceChangedQuote(outcome.quote);
+        return;
+      }
+      if (outcome.kind === 'legal_version_changed') {
+        setLegalAccepted(false);
+        if (outcome.currentVersions) {
+          setLegalVersions({
+            terms: outcome.currentVersions['terms'] ?? legalVersions.terms,
+            privacy: outcome.currentVersions['privacy'] ?? legalVersions.privacy,
+            cancellation_refund:
+              outcome.currentVersions['cancellation_refund'] ?? legalVersions.cancellation_refund,
+          });
+        } else {
+          const latest = await fetchBrowserPublicLegalCurrent(locale);
+          if (latest?.versions) {
+            setLegalVersions({
+              terms: latest.versions.terms || legalVersions.terms,
+              privacy: latest.versions.privacy || legalVersions.privacy,
+              cancellation_refund:
+                latest.versions.cancellation_refund || legalVersions.cancellation_refund,
+            });
+          }
+        }
+        setLegalConsentError(outcome.message);
         return;
       }
       if (outcome.kind === 'unavailable') {
@@ -376,10 +424,52 @@ export function BookingCheckoutClient({
               ) : null}
             </div>
 
+            <div className="legalConsentCheckRow" data-testid="book-legal-consent-box">
+              <input
+                id="book-legal-consent"
+                name="legalConsent"
+                type="checkbox"
+                required
+                checked={legalAccepted}
+                onChange={(e) => {
+                  setLegalAccepted(e.target.checked);
+                  if (e.target.checked && legalConsentError) {
+                    setLegalConsentError(null);
+                  }
+                }}
+                className="legalCheckboxInput"
+              />
+              <label htmlFor="book-legal-consent" className="legalCheckboxLabel">
+                <span>{t(locale, 'legal.consent.bookingPrefix')}</span>
+                <Link href={`/${locale}/legal/terms`} className="textLink">
+                  {t(locale, 'legal.consent.termsLink')}
+                </Link>
+                <span>{t(locale, 'legal.consent.commaConnector')}</span>
+                <a href="#summary-heading" className="textLink">
+                  {t(locale, 'legal.consent.tourCancellationLink')}
+                </a>
+                <span>{' / '}</span>
+                <Link href={`/${locale}/legal/cancellation_refund`} className="textLink">
+                  {t(locale, 'legal.consent.platformRefundPolicyLink')}
+                </Link>
+                <span>{t(locale, 'legal.consent.andConnector')}</span>
+                <Link href={`/${locale}/legal/privacy`} className="textLink">
+                  {t(locale, 'legal.consent.privacyLink')}
+                </Link>
+                <span>{t(locale, 'legal.consent.bookingSuffix')}</span>
+              </label>
+            </div>
+
+            {legalConsentError ? (
+              <div className="errorBox" role="alert" data-testid="book-legal-consent-error">
+                {legalConsentError}
+              </div>
+            ) : null}
+
             <button
               type="submit"
               className="primaryButton bookButton"
-              disabled={!quote || quoteLoading || submitting}
+              disabled={!quote || quoteLoading || submitting || !legalAccepted}
             >
               {submitting
                 ? t(locale, 'demo.book.submittingHold')

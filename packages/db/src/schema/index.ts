@@ -3,6 +3,7 @@ export * from './catalog.ts';
 export * from './finance.ts';
 export * from './identity.ts';
 export * from './inventory.ts';
+export * from './legal.ts';
 export * from './notifications.ts';
 export * from './ops.ts';
 export * from './payments.ts';

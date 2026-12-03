@@ -345,7 +345,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': ip,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(su.status).toBe(200);
 
@@ -644,6 +644,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
             locale: 'vi',
           },
           expectedSnapshotHash: quoteVi.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       })
     ).json()) as HoldBookingResponseDto;
@@ -711,6 +712,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
             locale: 'en',
           },
           expectedSnapshotHash: quoteVi.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       })
     ).json()) as HoldBookingResponseDto;
@@ -755,6 +757,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: quoteVi.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(expRes.status).toBe(201);
@@ -813,6 +816,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
             locale: 'vi',
           },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       })
     ).json()) as HoldBookingResponseDto;
@@ -876,6 +880,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
             locale: 'vi',
           },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       })
     ).json()) as HoldBookingResponseDto;
@@ -935,6 +940,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
             locale: 'en',
           },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       })
     ).json()) as HoldBookingResponseDto;
@@ -1023,6 +1029,7 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
             locale: 'vi',
           },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       })
     ).json()) as HoldBookingResponseDto;
@@ -1093,7 +1100,12 @@ describe('Transactional email notifications via SMTP adapter (P2-08)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': ip,
       },
-      body: JSON.stringify({ email, password: 'IdentityPass!2026', name: 'AC4 Identity' }),
+      body: JSON.stringify({
+        email,
+        password: 'IdentityPass!2026',
+        name: 'AC4 Identity',
+        acceptedDocs: { terms: 1, privacy: 1 },
+      }),
     });
     expect(suRes.status).toBe(200);
 

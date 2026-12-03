@@ -79,7 +79,10 @@ export type AdminAuditAction =
   | 'product_publish'
   | 'product_archive'
   | 'price_list_create'
-  | 'policy_create';
+  | 'policy_create'
+  | 'legal_draft_create'
+  | 'legal_document_publish'
+  | 'legal_lawyer_review_update';
 
 export interface AdminAuditRecordInput {
   readonly actorUserId: string;
@@ -97,7 +100,12 @@ export const LEDGER_PAYMENT_EXPECTATION_PORT = 'LEDGER_PAYMENT_EXPECTATION_PORT'
 export const BOOKING_ADMIN_PAYMENT_PORT = 'BOOKING_ADMIN_PAYMENT_PORT';
 export const BOOKING_ADMIN_NOTIFICATION_PORT = 'BOOKING_ADMIN_NOTIFICATION_PORT';
 export const OPS_RECONCILIATION_WORKER_PORT = 'OPS_RECONCILIATION_WORKER_PORT';
+export const LEGAL_CONSENT_PORT = 'LEGAL_CONSENT_PORT';
 
 export interface OpsReconciliationWorkerPort {
   runScheduledReconciliation(): Promise<void>;
 }
+
+export * from './legal-contracts.js';
+export * from './legal-markdown.js';
+export * from './line-diff.js';

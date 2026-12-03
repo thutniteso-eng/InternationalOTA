@@ -123,7 +123,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': forwardedIp,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(signUpRes.status).toBe(200);
 
@@ -326,6 +326,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(holdRes.status).toBe(201);
@@ -662,6 +663,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
           locale: 'vi',
         },
         expectedSnapshotHash: qHold.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     expect(holdPreviewRes.status).toBe(201);
@@ -1122,6 +1124,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
           pax: { adult: 1, child: 0, infant: 0 },
           contact: { name: 'Held', email: 'held@example.com', phone: '+84901234567', locale: 'vi' },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       });
       expect(r.status).toBe(201);
@@ -1141,6 +1144,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
         pax: { adult: 1, child: 0, infant: 0 },
         contact: { name: 'PP', email: 'pp@example.com', phone: '+84901234567', locale: 'vi' },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const ppHold = (await ppHoldRes.json()) as HoldBookingResponseDto;
@@ -1220,6 +1224,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
         pax: { adult: 1, child: 0, infant: 0 },
         contact: { name: 'Late', email: 'late@example.com', phone: '+84901234567', locale: 'vi' },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const lateHold = (await lateHoldRes.json()) as HoldBookingResponseDto;
@@ -1256,6 +1261,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
         pax: { adult: 1, child: 0, infant: 0 },
         contact: { name: 'Dup', email: 'dup@example.com', phone: '+84901234567', locale: 'vi' },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const dupHold = (await dupHoldRes.json()) as HoldBookingResponseDto;
@@ -1343,6 +1349,7 @@ describe('Cancellation after confirmation & refund execution (P2-07)', () => {
         pax: { adult: 1, child: 0, infant: 0 },
         contact: { name: 'Auth', email: 'auth@example.com', phone: '+84901234567', locale: 'vi' },
         expectedSnapshotHash: quote.snapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const hold = (await holdRes.json()) as HoldBookingResponseDto;

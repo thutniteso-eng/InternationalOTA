@@ -1,4 +1,5 @@
 import { formatMoney, type BuiltinLocale } from '@internationalota/i18n';
+import type { RecordedLegalConsentDto } from '@internationalota/shared';
 import { createMoney, type CurrencyCode } from '@internationalota/money';
 import type { BookingDetailDto, BookingStatus, CustomerBookingListResponse } from './booking-api';
 import type { PublicCompanyDto } from './settings-api';
@@ -133,6 +134,7 @@ export interface AdminBookingDetailDto extends BookingDetailDto {
   readonly attempts: readonly AdminBookingAttemptSummary[];
   readonly refunds: readonly AdminBookingRefundSummary[];
   readonly emails: readonly AdminBookingEmailSummary[];
+  readonly legalConsents?: readonly RecordedLegalConsentDto[];
 }
 
 export interface AdminRefundWithBookingDto {
