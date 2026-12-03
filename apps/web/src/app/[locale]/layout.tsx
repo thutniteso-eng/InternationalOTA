@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CompanyFooter } from '@/components/CompanyFooter';
 import { DemoBanner } from '@/components/DemoBanner';
+import { CookieNoticeBanner } from '@/components/legal/CookieNoticeBanner';
 import {
   buildHreflangAlternates,
   isSupportedWebLocale,
@@ -52,6 +53,7 @@ export default async function LocaleLayout({
       <body>
         <DemoBanner locale={locale} />
         {children}
+        <CookieNoticeBanner locale={locale} />
         <CompanyFooter locale={locale} company={company} />
       </body>
     </html>

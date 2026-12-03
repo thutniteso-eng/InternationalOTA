@@ -255,7 +255,12 @@ export async function bootFailureScenarioHarness(options?: {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': forwardedIp,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({
+        email,
+        password,
+        name,
+        acceptedDocs: { terms: 1, privacy: 1 },
+      }),
     });
     expect(signUpRes.status).toBe(200);
     const signUpBody = (await signUpRes.json()) as { user?: { id: string } };
@@ -471,6 +476,7 @@ export async function bootFailureScenarioHarness(options?: {
           locale: holdOpts?.locale ?? 'vi',
         },
         expectedSnapshotHash,
+        acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
       }),
     });
     const body = (await res.json().catch(() => ({}))) as HoldBookingResponseDto & {

@@ -294,6 +294,49 @@ export function AdminBookingDetailView({
           <p className="resultMeta">{t(locale, 'admin.bookingDetail.noEmails')}</p>
         )}
       </section>
+
+      <section className="widgetCard" data-testid="admin-booking-legal-consents">
+        <h2 className="sectionHeading">{t(locale, 'admin.bookingDetail.legalConsentsTitle')}</h2>
+        <p className="resultMeta">
+          {t(locale, 'admin.bookingDetail.cancellationPolicyVersionLabel', {
+            version: booking.quoteSnapshot.cancellationPolicyVersion,
+          })}
+        </p>
+        {booking.legalConsents && booking.legalConsents.length > 0 ? (
+          <ul className="adminList">
+            {booking.legalConsents.map((consent) => {
+              const docLabel =
+                consent.docType === 'tour_cancellation_policy'
+                  ? t(locale, 'admin.bookingDetail.cancellationPolicyVersionLabel', {
+                      version: consent.docVersion,
+                    })
+                  : t(locale, `legal.docTypes.${consent.docType}`);
+              return (
+                <li key={consent.id} className="adminListItem">
+                  <div>
+                    <strong>{docLabel}</strong>
+                    {' · '}
+                    <code>
+                      {t(locale, 'admin.bookingDetail.legalConsentVersion', {
+                        version: consent.docVersion,
+                      })}
+                    </code>
+                    {' · '}
+                    <span className="statusChip statusChipMuted">{consent.locale}</span>
+                  </div>
+                  <div className="resultMeta">
+                    {t(locale, 'admin.bookingDetail.legalConsentAcceptedAt', {
+                      date: formatInstant(consent.acceptedAt, locale, 'Asia/Ho_Chi_Minh'),
+                    })}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="resultMeta">{t(locale, 'admin.bookingDetail.legalConsentsEmpty')}</p>
+        )}
+      </section>
     </div>
   );
 }

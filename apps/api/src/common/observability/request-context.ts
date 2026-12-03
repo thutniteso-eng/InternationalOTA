@@ -1,11 +1,20 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { uuidv7 } from '@internationalota/db';
+import type { SignUpAcceptedDocs } from '@internationalota/shared';
 
 export const REQUEST_ID_REGEX = /^[A-Za-z0-9._-]{8,64}$/;
+
+export interface PendingSignUpLegalConsent {
+  readonly locale: string;
+  readonly acceptedVersions: SignUpAcceptedDocs;
+  readonly rawIp: string | null;
+  readonly rawUserAgent: string | null;
+}
 
 export interface RequestContextStore {
   requestId: string;
   locale?: string;
+  pendingSignUpLegalConsent?: PendingSignUpLegalConsent;
 }
 
 const requestContextStorage = new AsyncLocalStorage<RequestContextStore>();
@@ -27,6 +36,17 @@ export function getRequestId(): string | undefined {
 
 export function getRequestLocale(): string | undefined {
   return requestContextStorage.getStore()?.locale;
+}
+
+export function setPendingSignUpLegalConsent(consent: PendingSignUpLegalConsent): void {
+  const store = requestContextStorage.getStore();
+  if (store) {
+    store.pendingSignUpLegalConsent = consent;
+  }
+}
+
+export function getPendingSignUpLegalConsent(): PendingSignUpLegalConsent | undefined {
+  return requestContextStorage.getStore()?.pendingSignUpLegalConsent;
 }
 
 export function runWithRequestContext<T>(requestId: string, fn: () => T, locale?: string): T {

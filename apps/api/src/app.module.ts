@@ -11,6 +11,7 @@ import { FinanceModule } from './modules/finance/index.js';
 import { IdempotencyModule } from './modules/idempotency/index.js';
 import { IdentityModule } from './modules/identity/index.js';
 import { InventoryModule } from './modules/inventory/index.js';
+import { LegalModule } from './modules/legal/index.js';
 import { MessagingModule } from './modules/messaging/index.js';
 import { NotificationsModule } from './modules/notifications/index.js';
 import { OpsModule } from './modules/ops/index.js';
@@ -28,6 +29,7 @@ import { VnpaySimModule } from './modules/vnpay-sim/index.js';
     IdempotencyModule,
     MessagingModule,
     SettingsModule,
+    LegalModule,
     FinanceModule,
     SupplyModule,
     // Registered before CatalogModule so /catalog/products/:productId/{quote,availability} match before :locale/:slug.

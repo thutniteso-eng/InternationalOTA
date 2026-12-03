@@ -87,7 +87,7 @@ describe('Inventory module integration tests (P2-02)', () => {
         Origin: 'http://localhost:3000',
         'X-Forwarded-For': forwardedIp,
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, acceptedDocs: { terms: 1, privacy: 1 } }),
     });
     expect(signUpRes.status).toBe(200);
 

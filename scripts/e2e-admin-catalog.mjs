@@ -387,12 +387,22 @@ async function main() {
 
   // 10. Customer sign-up + Mailpit verify + sign-in + search "hon mong tay"
   const custHttp = createCookieSession();
+  const legalCurRes = await httpJson(custHttp, `${BASE_URL}/api/public/legal/current?locale=vi`);
+  assert.equal(legalCurRes.status, 200, `legal current failed: ${legalCurRes.status}`);
+  const legalVersions = legalCurRes.body.versions;
+
   const custEmail = `e2e-r3-${runId}@example.com`;
   const custPassword = `DemoPass!${runId}`;
   const signUpCust = await httpJson(custHttp, `${BASE_URL}/api/auth/sign-up/email`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: BASE_URL },
-    body: JSON.stringify({ email: custEmail, password: custPassword, name: 'Khách Hòn Móng Tay' }),
+    body: JSON.stringify({
+      email: custEmail,
+      password: custPassword,
+      name: 'Khách Hòn Móng Tay',
+      locale: 'vi',
+      acceptedDocs: { terms: legalVersions.terms, privacy: legalVersions.privacy },
+    }),
   });
   assert.ok([200, 201].includes(signUpCust.status), `customer signup failed: ${signUpCust.status}`);
 
@@ -467,6 +477,11 @@ async function main() {
         locale: 'vi',
       },
       expectedSnapshotHash: quoteRes.body.snapshotHash,
+      acceptedDocs: {
+        terms: legalVersions.terms,
+        privacy: legalVersions.privacy,
+        cancellation_refund: legalVersions.cancellation_refund,
+      },
     }),
   });
   assert.equal(holdRes.status, 201, `hold failed: ${JSON.stringify(holdRes.body)}`);

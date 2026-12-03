@@ -127,7 +127,12 @@ describe('Identity & access module integration tests (P1-06)', () => {
         'Content-Type': 'application/json',
         Origin: 'http://localhost:3000',
       },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({
+        email,
+        password,
+        name,
+        acceptedDocs: { terms: 1, privacy: 1 },
+      }),
     });
     const body = (await res.json()) as { user?: { id: string; email: string } };
     return { res, body, cookie: extractCookieHeader(res) };
@@ -512,6 +517,7 @@ describe('Identity & access module integration tests (P1-06)', () => {
             email: 'l3-https@example.com',
             password: 'L3Password!2026',
             name: 'L3 HTTPS',
+            acceptedDocs: { terms: 1, privacy: 1 },
           }),
         });
         const signInRes = await fetch(`${httpsApp.baseUrl}/api/auth/sign-in/email`, {

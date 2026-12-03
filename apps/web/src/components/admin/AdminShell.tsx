@@ -77,6 +77,11 @@ export function AdminShell({
       label: t(locale, 'admin.nav.providers'),
       exact: false,
     },
+    {
+      href: `/${locale}/admin/legal`,
+      label: t(locale, 'admin.nav.legal'),
+      exact: false,
+    },
   ];
 
   return (

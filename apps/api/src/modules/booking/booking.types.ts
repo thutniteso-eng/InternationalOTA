@@ -1,4 +1,5 @@
 import type { BookingPaxJson, BookingStatus } from '@internationalota/db';
+import type { RecordedLegalConsentDto } from '@internationalota/shared';
 import type { PublicQuoteResponse, QuoteSnapshot } from '../pricing/index.js';
 
 export interface BookingContactInput {
@@ -14,6 +15,9 @@ export interface CreateHoldInput {
   readonly pax: BookingPaxJson;
   readonly contact: BookingContactInput;
   readonly expectedSnapshotHash: string;
+  readonly acceptedDocs?: unknown;
+  readonly rawIp?: string | null;
+  readonly rawUserAgent?: string | null;
   readonly acceptLanguage?: string | string[];
 }
 
@@ -229,6 +233,7 @@ export interface AdminBookingDetailDto extends BookingDetailDto {
   readonly attempts: readonly AdminBookingAttemptSummary[];
   readonly refunds: readonly AdminBookingRefundSummary[];
   readonly emails: readonly AdminBookingDetailEmailDto[];
+  readonly legalConsents?: readonly RecordedLegalConsentDto[];
 }
 
 export interface AdminBookingDashboardWindowStats {

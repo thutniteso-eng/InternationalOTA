@@ -19,7 +19,13 @@ export interface AuthSession {
 
 export type AuthActionResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly rateLimited?: boolean; readonly message?: string };
+  | {
+      readonly ok: false;
+      readonly rateLimited?: boolean;
+      readonly code?: string;
+      readonly message?: string;
+      readonly currentVersions?: Readonly<Record<string, number>>;
+    };
 
 /**
  * Restricts `returnTo` redirects to safe relative same-origin paths.
@@ -83,9 +89,18 @@ async function parseAuthError(res: Response): Promise<AuthActionResult> {
   const body = (await res.json().catch(() => null)) as {
     message?: string;
     detail?: string;
+    code?: string;
+    errorCode?: string;
+    currentVersions?: Readonly<Record<string, number>>;
   } | null;
+  const code = body?.code || body?.errorCode;
   const msg = body?.message || body?.detail;
-  return msg ? { ok: false, message: msg } : { ok: false };
+  return {
+    ok: false,
+    ...(code ? { code } : {}),
+    ...(msg ? { message: msg } : {}),
+    ...(body?.currentVersions ? { currentVersions: body.currentVersions } : {}),
+  };
 }
 
 export async function signInWithEmail(
@@ -110,6 +125,8 @@ export async function signUpWithEmail(
     readonly email: string;
     readonly password: string;
     readonly callbackURL?: string;
+    readonly locale?: string;
+    readonly acceptedDocs?: { readonly terms: number; readonly privacy: number };
   },
   fetchFn: typeof fetch = fetch,
 ): Promise<AuthActionResult> {

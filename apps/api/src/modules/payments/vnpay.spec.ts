@@ -293,7 +293,12 @@ describe('VNPay PaymentProvider Adapter & Simulator (TASK-R-2)', () => {
           Origin: 'http://localhost:3000',
           'X-Forwarded-For': ip,
         },
-        body: JSON.stringify({ email, password, name }),
+        body: JSON.stringify({
+          email,
+          password,
+          name,
+          acceptedDocs: { terms: 1, privacy: 1 },
+        }),
       });
       expect(up.status).toBe(200);
       const userId = ((await up.json()) as { user: { id: string } }).user.id;
@@ -377,6 +382,7 @@ describe('VNPay PaymentProvider Adapter & Simulator (TASK-R-2)', () => {
           pax: { adult: 1, child: 0, infant: 0 },
           contact: { name: 'Nguyen Van A', email, phone: '+84901234567', locale: 'vi' },
           expectedSnapshotHash: quote.snapshotHash,
+          acceptedDocs: { terms: 1, privacy: 1, cancellation_refund: 1 },
         }),
       });
       expect(hRes.status).toBe(201);
