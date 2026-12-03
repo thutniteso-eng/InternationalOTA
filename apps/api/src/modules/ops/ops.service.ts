@@ -36,8 +36,11 @@ import { OutboxService } from '../messaging/index.js';
 import { NotificationsService } from '../notifications/index.js';
 import { PaymentsService, RefundService } from '../payments/index.js';
 import {
+  type AdminAuditEntryDto,
+  type AdminAuditListResponse,
   type AdminAuditPort,
   type AdminDashboardDto,
+  type ListAdminAuditOptions,
   OPS_OUTBOX_EVENTS_WITHOUT_CONSUMERS,
   type OpsAuditDbRunner,
   type ReconciliationFindingDto,
@@ -470,5 +473,53 @@ export class OpsService implements OnModuleInit, AdminAuditPort, OpsReconciliati
       latestReconciliation: latestRun ? toReconciliationRunDto(latestRun) : null,
       pendingRefundsCount: pendingRefunds.items.length,
     };
+  }
+
+  async listAdminAudit(options: ListAdminAuditOptions = {}): Promise<AdminAuditListResponse> {
+    let limit = 50;
+    if (options.limit !== undefined && options.limit !== '') {
+      const parsed = Number(options.limit);
+      if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 200) {
+        throw new BadRequestException({
+          message: 'limit must be an integer between 1 and 200',
+          errorCode: 'audit_invalid_limit',
+        });
+      }
+      limit = parsed;
+    }
+
+    const conditions = [];
+    if (options.action?.trim()) {
+      conditions.push(eq(opsAdminAudit.action, options.action.trim()));
+    }
+    if (options.targetType?.trim()) {
+      conditions.push(eq(opsAdminAudit.targetType, options.targetType.trim()));
+    }
+    if (options.targetId?.trim()) {
+      conditions.push(eq(opsAdminAudit.targetId, options.targetId.trim()));
+    }
+    if (options.actorUserId?.trim()) {
+      conditions.push(eq(opsAdminAudit.actorUserId, options.actorUserId.trim()));
+    }
+
+    const rows = await this.db
+      .select()
+      .from(opsAdminAudit)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(opsAdminAudit.at), desc(opsAdminAudit.id))
+      .limit(limit);
+
+    const items: AdminAuditEntryDto[] = rows.map((row) => ({
+      id: row.id,
+      actorUserId: row.actorUserId,
+      action: row.action,
+      targetType: row.targetType,
+      targetId: row.targetId,
+      reason: row.reason,
+      requestId: row.requestId,
+      createdAt: row.at.toISOString(),
+    }));
+
+    return { items };
   }
 }

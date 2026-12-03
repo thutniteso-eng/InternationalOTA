@@ -18,6 +18,7 @@ export interface CreateSupplierInput {
   readonly countryAlpha2: string;
   readonly contactEmail?: string | null;
   readonly contactPhone?: string | null;
+  readonly reason?: string | null;
 }
 
 export interface UpdateSupplierInput {
@@ -26,9 +27,17 @@ export interface UpdateSupplierInput {
   readonly countryAlpha2?: string;
   readonly contactEmail?: string | null;
   readonly contactPhone?: string | null;
+  readonly reason?: string | null;
 }
 
 export interface ListSuppliersOptions {
   readonly status?: SupplierStatus;
+  readonly q?: string;
   readonly limit?: number;
+}
+
+export interface SupplierSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly status: SupplierStatus;
 }

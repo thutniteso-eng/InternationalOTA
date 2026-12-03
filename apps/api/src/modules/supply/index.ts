@@ -10,5 +10,6 @@ export type {
   ListSuppliersOptions,
   SupplierRecord,
   SupplierStatus,
+  SupplierSummary,
   UpdateSupplierInput,
 } from './supply.types.js';

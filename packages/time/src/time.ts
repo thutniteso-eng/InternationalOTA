@@ -105,3 +105,11 @@ export function addDays(date: LocalDate, days: number): LocalDate {
   const plainDate = Temporal.PlainDate.from(parsed);
   return plainDate.add({ days }).toString();
 }
+
+export function todayInTimeZone(tz: string, instantUtc?: string): LocalDate {
+  assertValidTimeZone(tz);
+  const instant = instantUtc
+    ? Temporal.Instant.from(instantUtc)
+    : Temporal.Instant.from(new Date().toISOString());
+  return instant.toZonedDateTimeISO(tz).toPlainDate().toString();
+}

@@ -54,6 +54,29 @@ export interface AdminDashboardDto {
   readonly pendingRefundsCount: number;
 }
 
+export interface AdminAuditEntryDto {
+  readonly id: string;
+  readonly actorUserId: string;
+  readonly action: string;
+  readonly targetType: string;
+  readonly targetId: string;
+  readonly reason: string | null;
+  readonly requestId: string | null;
+  readonly createdAt: string;
+}
+
+export interface AdminAuditListResponse {
+  readonly items: readonly AdminAuditEntryDto[];
+}
+
+export interface ListAdminAuditOptions {
+  readonly action?: string;
+  readonly targetType?: string;
+  readonly targetId?: string;
+  readonly actorUserId?: string;
+  readonly limit?: string;
+}
+
 /**
  * Informational ops outbox event types emitted as an alert trail without an
  * in-process outbox consumer yet.

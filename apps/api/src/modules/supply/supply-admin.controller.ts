@@ -11,7 +11,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Idempotent } from '../idempotency/index.js';
-import { AuthGuard, Roles, RolesGuard } from '../identity/index.js';
+import {
+  AuthGuard,
+  CurrentPrincipal,
+  type Principal,
+  Roles,
+  RolesGuard,
+} from '../identity/index.js';
 import { supplierValidationException } from './supply.errors.js';
 import { SupplyService } from './supply.service.js';
 import type {
@@ -28,37 +34,55 @@ export class SupplyAdminController {
   constructor(private readonly supplyService: SupplyService) {}
 
   @Post()
+  @Roles('admin')
   @Idempotent()
-  async create(@Body() body: CreateSupplierInput): Promise<SupplierRecord> {
-    return this.supplyService.createSupplier(body);
+  async create(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: CreateSupplierInput,
+  ): Promise<SupplierRecord> {
+    return this.supplyService.createSupplier(body, principal.userId);
   }
 
   @Patch(':id')
+  @Roles('admin', 'operator')
   @Idempotent()
   async update(
+    @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
     @Body() body: UpdateSupplierInput,
   ): Promise<SupplierRecord> {
-    return this.supplyService.updateSupplier(id, body);
+    return this.supplyService.updateSupplier(id, body, principal.userId);
   }
 
   @Post(':id/suspend')
+  @Roles('admin')
   @Idempotent()
   @HttpCode(HttpStatus.OK)
-  async suspend(@Param('id') id: string): Promise<SupplierRecord> {
-    return this.supplyService.setSupplierStatus(id, 'suspended');
+  async suspend(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body() body?: { reason?: string },
+  ): Promise<SupplierRecord> {
+    return this.supplyService.setSupplierStatus(id, 'suspended', principal.userId, body?.reason);
   }
 
   @Post(':id/reactivate')
+  @Roles('admin')
   @Idempotent()
   @HttpCode(HttpStatus.OK)
-  async reactivate(@Param('id') id: string): Promise<SupplierRecord> {
-    return this.supplyService.setSupplierStatus(id, 'active');
+  async reactivate(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body() body?: { reason?: string },
+  ): Promise<SupplierRecord> {
+    return this.supplyService.setSupplierStatus(id, 'active', principal.userId, body?.reason);
   }
 
   @Get()
+  @Roles('admin', 'operator')
   async list(
     @Query('status') status?: string,
+    @Query('q') q?: string,
     @Query('limit') limitRaw?: string,
   ): Promise<{ items: SupplierRecord[] }> {
     let parsedLimit: number | undefined;
@@ -72,15 +96,18 @@ export class SupplyAdminController {
 
     const parsedStatus =
       status !== undefined && status !== '' ? (status as SupplierStatus) : undefined;
+    const trimmedQ = typeof q === 'string' && q.trim().length > 0 ? q.trim() : undefined;
 
     const items = await this.supplyService.listSuppliers({
       ...(parsedStatus ? { status: parsedStatus } : {}),
+      ...(trimmedQ ? { q: trimmedQ } : {}),
       ...(parsedLimit !== undefined ? { limit: parsedLimit } : {}),
     });
     return { items };
   }
 
   @Get(':id')
+  @Roles('admin', 'operator')
   async getById(@Param('id') id: string): Promise<SupplierRecord> {
     return this.supplyService.getSupplierById(id);
   }

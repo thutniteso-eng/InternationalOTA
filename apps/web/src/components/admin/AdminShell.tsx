@@ -57,6 +57,8 @@ export function AdminShell({
 
   const navLinks = [
     { href: `/${locale}/admin`, label: t(locale, 'admin.nav.dashboard'), exact: true },
+    { href: `/${locale}/admin/suppliers`, label: t(locale, 'admin.nav.suppliers'), exact: false },
+    { href: `/${locale}/admin/tours`, label: t(locale, 'admin.nav.tours'), exact: false },
     { href: `/${locale}/admin/bookings`, label: t(locale, 'admin.nav.bookings'), exact: false },
     { href: `/${locale}/admin/refunds`, label: t(locale, 'admin.nav.refunds'), exact: false },
     { href: `/${locale}/admin/departures`, label: t(locale, 'admin.nav.departures'), exact: false },

@@ -5,6 +5,7 @@ import {
   catalogProducts,
   catalogProductTranslations,
   countries,
+  currencies,
   type DatabaseClient,
   eq,
   inArray,
@@ -15,8 +16,10 @@ import {
   type ProductKind,
   type ProductStatus,
   sql,
+  timeZones,
   uuidv7,
 } from '@internationalota/db';
+import { ADMIN_AUDIT_PORT } from '@internationalota/shared';
 import { isValidTimeZone } from '@internationalota/time';
 import {
   Inject,
@@ -27,6 +30,10 @@ import {
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { LocaleService } from '../../common/i18n/locale.service.js';
+import {
+  type AdminAuditTxPort,
+  requireAdminAuditPort,
+} from '../../common/ports/admin-audit.helper.js';
 import { DRIZZLE_DB } from '../../database/database.module.js';
 import type { InventoryDepartureCheckPort } from '../inventory/index.js';
 import type { PricingSummaryPort, PublicFromPriceDto } from '../pricing/index.js';
@@ -47,22 +54,28 @@ import type {
   AdminCatalogProductDto,
   AdminListProductsOptions,
   AdminProductListResponse,
+  AdminReferenceDataDto,
   CatalogInventoryTarget,
   CatalogNotificationProductSummary,
   CatalogPublicVisibility,
   CreateProductInput,
   GeoPoint,
   ProductImageDto,
+  ProductImageHeadWarningDto,
   ProductImageInput,
+  ProductPublishChecklistDto,
   ProductTranslationDto,
   PublicCatalogListResponse,
   PublicCatalogProductDetail,
   PublicCatalogProductSummary,
   PublicListProductsQuery,
   PublicProductImage,
+  SetProductImagesResult,
+  SlugifyResponseDto,
   UpdateProductInput,
   UpsertTranslationInput,
 } from './catalog.types.js';
+import { probeImageHead } from './image-head-probe.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COUNTRY_ALPHA2_REGEX = /^[A-Z]{2}$/;
@@ -71,6 +84,24 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const DEFAULT_RADIUS_KM = 25;
 const MAX_RADIUS_KM = 200;
+
+export function slugifyToAscii(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function normalizeOptionalReason(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 interface DefaultCursorPayload {
   v: 1;
@@ -263,6 +294,7 @@ export class CatalogService implements OnModuleInit {
   private readonly logger = new Logger(CatalogService.name);
   private inventoryService?: InventoryDepartureCheckPort;
   private pricingService?: PricingSummaryPort;
+  private adminAuditPort: AdminAuditTxPort | null = null;
 
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: DatabaseClient,
@@ -289,6 +321,18 @@ export class CatalogService implements OnModuleInit {
     } catch (err) {
       this.logger.warn(
         `PRICING_SUMMARY_PORT is not bound; product detail pricing summary will degrade to null: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    try {
+      this.adminAuditPort = this.moduleRef.get<AdminAuditTxPort>(ADMIN_AUDIT_PORT, {
+        strict: false,
+      });
+    } catch {
+      this.adminAuditPort = null;
+    }
+    if (!this.adminAuditPort) {
+      this.logger.warn(
+        'ADMIN_AUDIT_PORT is not bound in CatalogService; catalog writes will fail closed with 503.',
       );
     }
   }
@@ -387,7 +431,10 @@ export class CatalogService implements OnModuleInit {
     };
   }
 
-  async createProduct(input: CreateProductInput): Promise<AdminCatalogProductDto> {
+  async createProduct(
+    input: CreateProductInput,
+    actorUserId = 'system',
+  ): Promise<AdminCatalogProductDto> {
     const supplierExists = await this.supplyService.supplierExists(input.supplierId);
     if (!supplierExists) {
       throw catalogSupplierNotFoundException();
@@ -419,30 +466,60 @@ export class CatalogService implements OnModuleInit {
       typeof input.meetingPointNote === 'string' && input.meetingPointNote.trim().length > 0
         ? input.meetingPointNote.trim()
         : null;
+    const reason = normalizeOptionalReason(input.reason);
 
     const productId = uuidv7();
     const locationExpr = point
       ? (sql`ST_SetSRID(ST_MakePoint(${point.lng}, ${point.lat}), 4326)::geography` as unknown as string)
       : null;
 
-    await this.db.insert(catalogProducts).values({
-      id: productId,
-      supplierId: input.supplierId,
-      kind,
-      status: 'draft',
-      countryAlpha2,
-      region,
-      location: locationExpr,
-      meetingPointNote,
-      timeZone,
-      durationMinutes,
+    await this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'product_create',
+        productId,
+      );
+
+      await tx.insert(catalogProducts).values({
+        id: productId,
+        supplierId: input.supplierId,
+        kind,
+        status: 'draft',
+        countryAlpha2,
+        region,
+        location: locationExpr,
+        meetingPointNote,
+        timeZone,
+        durationMinutes,
+      });
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'product_create',
+        targetType: 'product',
+        targetId: productId,
+        reason,
+      });
     });
 
     return this.getAdminProductById(productId);
   }
 
-  async updateProduct(id: string, input: UpdateProductInput): Promise<AdminCatalogProductDto> {
+  async updateProduct(
+    id: string,
+    input: UpdateProductInput,
+    actorUserId = 'system',
+  ): Promise<AdminCatalogProductDto> {
+    const reason = normalizeOptionalReason(input.reason);
+
     await this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'product_update',
+        id,
+      );
       const existing = await this.loadProductRow(id, tx);
       const isPublished = existing.status === 'published';
 
@@ -529,6 +606,13 @@ export class CatalogService implements OnModuleInit {
       }
 
       await tx.update(catalogProducts).set(setValues).where(eq(catalogProducts.id, id));
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'product_update',
+        targetType: 'product',
+        targetId: id,
+        reason,
+      });
     });
 
     return this.getAdminProductById(id);
@@ -538,9 +622,8 @@ export class CatalogService implements OnModuleInit {
     productId: string,
     rawLocale: string,
     input: UpsertTranslationInput,
+    actorUserId = 'system',
   ): Promise<ProductTranslationDto> {
-    await this.loadProductRow(productId);
-
     const enabled = this.localeService.getEnabledLocales();
     if (!enabled.includes(rawLocale)) {
       throw catalogInvalidLocaleException(rawLocale);
@@ -561,24 +644,23 @@ export class CatalogService implements OnModuleInit {
     const highlights = sanitizeStringArray(input.highlights, 'highlights');
     const inclusions = sanitizeStringArray(input.inclusions, 'inclusions');
     const exclusions = sanitizeStringArray(input.exclusions, 'exclusions');
+    const reason = normalizeOptionalReason(input.reason) ?? `locale:${rawLocale}`;
 
     try {
-      const [row] = await this.db
-        .insert(catalogProductTranslations)
-        .values({
+      return await this.db.transaction(async (tx) => {
+        const auditPort = requireAdminAuditPort(
+          this.adminAuditPort,
+          this.logger,
+          'product_translation_upsert',
           productId,
-          locale: rawLocale,
-          title,
-          slug,
-          summary,
-          description,
-          highlights,
-          inclusions,
-          exclusions,
-        })
-        .onConflictDoUpdate({
-          target: [catalogProductTranslations.productId, catalogProductTranslations.locale],
-          set: {
+        );
+        await this.loadProductRow(productId, tx);
+
+        const [row] = await tx
+          .insert(catalogProductTranslations)
+          .values({
+            productId,
+            locale: rawLocale,
             title,
             slug,
             summary,
@@ -586,11 +668,31 @@ export class CatalogService implements OnModuleInit {
             highlights,
             inclusions,
             exclusions,
-          },
-        })
-        .returning();
+          })
+          .onConflictDoUpdate({
+            target: [catalogProductTranslations.productId, catalogProductTranslations.locale],
+            set: {
+              title,
+              slug,
+              summary,
+              description,
+              highlights,
+              inclusions,
+              exclusions,
+            },
+          })
+          .returning();
 
-      return row!;
+        await auditPort.recordAudit(tx, {
+          actorUserId,
+          action: 'product_translation_upsert',
+          targetType: 'product',
+          targetId: productId,
+          reason,
+        });
+
+        return row!;
+      });
     } catch (err: unknown) {
       const pgErr = err as { code?: string; cause?: { code?: string } };
       const code = pgErr.code ?? pgErr.cause?.code;
@@ -604,7 +706,9 @@ export class CatalogService implements OnModuleInit {
   async setProductImages(
     productId: string,
     images: readonly ProductImageInput[],
-  ): Promise<ProductImageDto[]> {
+    actorUserId = 'system',
+    rawReason?: string | null,
+  ): Promise<SetProductImagesResult> {
     await this.loadProductRow(productId);
 
     const rawImages: unknown = images;
@@ -636,7 +740,39 @@ export class CatalogService implements OnModuleInit {
       };
     });
 
+    // Perform non-blocking SSRF-safe server-side HEAD checks outside DB transaction
+    const headChecks = await Promise.all(normalized.map((img) => probeImageHead(img.url)));
+    const warnings: ProductImageHeadWarningDto[] = [];
+    for (const check of headChecks) {
+      if (!check.ok && check.warningCode) {
+        this.logger.warn(
+          JSON.stringify({
+            level: 'warn',
+            event: 'catalog_image_head_warning',
+            productId,
+            url: check.url,
+            warningCode: check.warningCode,
+          }),
+        );
+        warnings.push({
+          url: check.url,
+          ok: false,
+          warningCode: check.warningCode,
+        });
+      }
+    }
+
+    const reason = normalizeOptionalReason(rawReason);
+
     await this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'product_images_replace',
+        productId,
+      );
+      await this.loadProductRow(productId, tx);
+
       await tx.delete(catalogProductImages).where(eq(catalogProductImages.productId, productId));
       if (normalized.length > 0) {
         await tx.insert(catalogProductImages).values(normalized);
@@ -645,18 +781,41 @@ export class CatalogService implements OnModuleInit {
         .update(catalogProducts)
         .set({ updatedAt: sql`now()` })
         .where(eq(catalogProducts.id, productId));
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'product_images_replace',
+        targetType: 'product',
+        targetId: productId,
+        reason,
+      });
     });
 
-    return normalized.map((img) => ({
-      id: img.id,
-      url: img.url,
-      sort: img.sort,
-      alt: img.alt,
-    }));
+    return {
+      images: normalized.map((img) => ({
+        id: img.id,
+        url: img.url,
+        sort: img.sort,
+        alt: img.alt,
+      })),
+      warnings,
+    };
   }
 
-  async publishProduct(id: string): Promise<AdminCatalogProductDto> {
+  async publishProduct(
+    id: string,
+    actorUserId = 'system',
+    rawReason?: string | null,
+  ): Promise<AdminCatalogProductDto> {
+    const reason = normalizeOptionalReason(rawReason);
+
     await this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'product_publish',
+        id,
+      );
       const product = await this.loadProductRow(id, tx);
       const enabledLocales = this.localeService.getEnabledLocales();
 
@@ -703,26 +862,57 @@ export class CatalogService implements OnModuleInit {
           updatedAt: sql`now()`,
         })
         .where(eq(catalogProducts.id, id));
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'product_publish',
+        targetType: 'product',
+        targetId: id,
+        reason,
+      });
     });
 
     return this.getAdminProductById(id);
   }
 
-  async archiveProduct(id: string): Promise<AdminCatalogProductDto> {
-    await this.loadProductRow(id);
-    await this.db
-      .update(catalogProducts)
-      .set({
-        status: 'archived',
-        updatedAt: sql`now()`,
-      })
-      .where(eq(catalogProducts.id, id));
+  async archiveProduct(
+    id: string,
+    actorUserId = 'system',
+    rawReason?: string | null,
+  ): Promise<AdminCatalogProductDto> {
+    const reason = normalizeOptionalReason(rawReason);
+
+    await this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'product_archive',
+        id,
+      );
+      await this.loadProductRow(id, tx);
+      await tx
+        .update(catalogProducts)
+        .set({
+          status: 'archived',
+          updatedAt: sql`now()`,
+        })
+        .where(eq(catalogProducts.id, id));
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'product_archive',
+        targetType: 'product',
+        targetId: id,
+        reason,
+      });
+    });
     return this.getAdminProductById(id);
   }
 
   async getAdminProductById(id: string): Promise<AdminCatalogProductDto> {
     const row = await this.loadProductRow(id);
-    const [translations, images] = await Promise.all([
+    const enabledLocales = this.localeService.getEnabledLocales();
+    const [translations, images, supplier, supplierActive] = await Promise.all([
       this.db
         .select()
         .from(catalogProductTranslations)
@@ -733,9 +923,34 @@ export class CatalogService implements OnModuleInit {
         .from(catalogProductImages)
         .where(eq(catalogProductImages.productId, id))
         .orderBy(asc(catalogProductImages.sort)),
+      this.supplyService.getSupplierById(row.supplierId).catch(() => null),
+      this.supplyService.isSupplierActive(row.supplierId),
     ]);
 
-    return this.toAdminDto(
+    const trMap = new Map(translations.map((tr) => [tr.locale, tr]));
+    const missingLocales: string[] = [];
+    for (const loc of enabledLocales) {
+      const tr = trMap.get(loc);
+      if (
+        !tr ||
+        tr.title.trim().length === 0 ||
+        tr.summary.trim().length === 0 ||
+        tr.description.trim().length === 0
+      ) {
+        missingLocales.push(loc);
+      }
+    }
+    const hasLocation = row.lat !== null && row.lng !== null;
+    const hasTimeZone = Boolean(row.timeZone && isValidTimeZone(row.timeZone));
+    const publishChecklist: ProductPublishChecklistDto = {
+      supplierActive,
+      missingLocales,
+      hasLocation,
+      hasTimeZone,
+      readyToPublish: supplierActive && missingLocales.length === 0 && hasLocation && hasTimeZone,
+    };
+
+    const base = this.toAdminDto(
       row,
       translations,
       images.map((img) => ({
@@ -745,6 +960,16 @@ export class CatalogService implements OnModuleInit {
         alt: img.alt,
       })),
     );
+    return {
+      ...base,
+      supplierName: supplier?.name ?? null,
+      supplierStatus: supplier?.status ?? null,
+      titleVi: trMap.get('vi')?.title ?? null,
+      titleEn: trMap.get('en')?.title ?? null,
+      slugVi: trMap.get('vi')?.slug ?? null,
+      slugEn: trMap.get('en')?.slug ?? null,
+      publishChecklist,
+    };
   }
 
   async getProductInventoryTarget(
@@ -835,6 +1060,19 @@ export class CatalogService implements OnModuleInit {
       conditions.push(eq(catalogProducts.supplierId, options.supplierId));
     }
 
+    const trimmedQ = options.q?.trim();
+    if (trimmedQ) {
+      const pattern = `%${trimmedQ}%`;
+      conditions.push(
+        sql`(${catalogProducts.region} ILIKE ${pattern} OR EXISTS (
+          SELECT 1
+          FROM ${catalogProductTranslations} pt
+          WHERE pt.product_id = ${catalogProducts.id}
+            AND (pt.title ILIKE ${pattern} OR pt.slug ILIKE ${pattern})
+        ))`,
+      );
+    }
+
     if (options.cursor) {
       const decoded = decodeCursor(options.cursor, 'admin');
       conditions.push(
@@ -884,9 +1122,132 @@ export class CatalogService implements OnModuleInit {
           })
         : null;
 
+    if (pageRows.length === 0) {
+      return { items: [], nextCursor: null };
+    }
+
+    const productIds = pageRows.map((row) => row.id);
+
+    const [supplierMap, translationRows, nextDepartureMap, fromPriceMap] = await Promise.all([
+      this.supplyService.getSupplierSummaryMap(),
+      this.db
+        .select({
+          productId: catalogProductTranslations.productId,
+          locale: catalogProductTranslations.locale,
+          title: catalogProductTranslations.title,
+          slug: catalogProductTranslations.slug,
+        })
+        .from(catalogProductTranslations)
+        .where(inArray(catalogProductTranslations.productId, productIds)),
+      this.inventoryService?.getNextUpcomingDeparturesMap
+        ? this.inventoryService.getNextUpcomingDeparturesMap(productIds)
+        : Promise.resolve(new Map<string, string>()),
+      this.pricingService
+        ? this.pricingService.getPublicProductsFromPrices(
+            pageRows.map((row) => ({ id: row.id, timeZone: row.timeZone })),
+            'vi',
+          )
+        : Promise.resolve(new Map<string, PublicFromPriceDto | null>()),
+    ]);
+
+    const translationsByProduct = new Map<string, Map<string, { title: string; slug: string }>>();
+    for (const tr of translationRows) {
+      let byLocale = translationsByProduct.get(tr.productId);
+      if (!byLocale) {
+        byLocale = new Map();
+        translationsByProduct.set(tr.productId, byLocale);
+      }
+      byLocale.set(tr.locale, { title: tr.title, slug: tr.slug });
+    }
+
+    const items: AdminCatalogProductDto[] = pageRows.map((row) => {
+      const supplier = supplierMap.get(row.supplierId);
+      const trByLocale = translationsByProduct.get(row.id);
+      return {
+        ...this.toAdminDto(row),
+        supplierName: supplier?.name ?? null,
+        supplierStatus: supplier?.status ?? null,
+        titleVi: trByLocale?.get('vi')?.title ?? null,
+        titleEn: trByLocale?.get('en')?.title ?? null,
+        slugVi: trByLocale?.get('vi')?.slug ?? null,
+        slugEn: trByLocale?.get('en')?.slug ?? null,
+        nextDepartureAt: nextDepartureMap.get(row.id) ?? null,
+        fromPrice: fromPriceMap.get(row.id) ?? null,
+      };
+    });
+
     return {
-      items: pageRows.map((row) => this.toAdminDto(row)),
+      items,
       nextCursor,
+    };
+  }
+
+  async slugifyAndCheck(
+    rawText: string,
+    rawLocale: string,
+    excludeProductId?: string,
+  ): Promise<SlugifyResponseDto> {
+    const locale = rawLocale.trim().toLowerCase() || 'vi';
+    if (!this.localeService.getEnabledLocales().includes(locale)) {
+      throw catalogInvalidLocaleException(locale);
+    }
+
+    const slug = slugifyToAscii(rawText);
+    if (!slug || !PRODUCT_SLUG_REGEX.test(slug)) {
+      return {
+        text: rawText,
+        locale,
+        slug,
+        available: false,
+      };
+    }
+
+    const conditions = [
+      eq(catalogProductTranslations.locale, locale),
+      eq(catalogProductTranslations.slug, slug),
+    ];
+    if (excludeProductId && UUID_REGEX.test(excludeProductId)) {
+      conditions.push(sql`${catalogProductTranslations.productId} <> ${excludeProductId}::uuid`);
+    }
+
+    const [existing] = await this.db
+      .select({ productId: catalogProductTranslations.productId })
+      .from(catalogProductTranslations)
+      .where(and(...conditions))
+      .limit(1);
+
+    return {
+      text: rawText,
+      locale,
+      slug,
+      available: existing === undefined,
+    };
+  }
+
+  async getReferenceData(): Promise<AdminReferenceDataDto> {
+    const [countryRows, timeZoneRows, currencyRows] = await Promise.all([
+      this.db
+        .select({ alpha2: countries.alpha2, nameEn: countries.nameEn })
+        .from(countries)
+        .orderBy(asc(countries.alpha2)),
+      this.db
+        .select({ name: timeZones.name, countryAlpha2: timeZones.countryAlpha2 })
+        .from(timeZones)
+        .orderBy(asc(timeZones.name)),
+      this.db
+        .select({
+          code: currencies.code,
+          minorUnits: currencies.minorUnits,
+          nameEn: currencies.nameEn,
+        })
+        .from(currencies)
+        .orderBy(asc(currencies.code)),
+    ]);
+
+    return {
+      countries: countryRows,
+      timeZones: timeZoneRows,
+      currencies: currencyRows,
     };
   }
 

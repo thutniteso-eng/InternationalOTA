@@ -8,3 +8,4 @@ export * from './rate.ts';
 export * from './format.ts';
 export * from './fx.ts';
 export * from './json.ts';
+export * from './money-input.ts';

@@ -1292,3 +1292,84 @@ input:focus-visible {
   margin-bottom: 0.75rem;
   padding: 0.75rem;
 }
+
+.adminTabBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.adminTabButton {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0.5rem 0.9rem;
+}
+
+.adminTabButtonActive {
+  background-color: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+}
+
+.adminSplitGrid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 960px) {
+  .adminSplitGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.adminTableCard {
+  overflow: hidden;
+}
+
+.adminTableWrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.adminTable {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.adminTable th,
+.adminTable td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.65rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.adminTable th {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.adminListBuilderRow {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.adminListBuilderRow > .adminInput,
+.adminListBuilderRow > .adminFieldLabel {
+  flex: 1 1 180px;
+}
+
+.statusChipCancelled {
+  background-color: #fde8e8;
+  color: #9b1c1c;
+}

@@ -21,9 +21,22 @@ import {
   multiplyByInt,
   sum,
 } from '@internationalota/money';
+import { ADMIN_AUDIT_PORT } from '@internationalota/shared';
 import { InvalidDateError, InvalidDateRangeError, parseLocalDate } from '@internationalota/time';
-import { Inject, Injectable, UnprocessableEntityException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleInit,
+  Optional,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { LocaleService } from '../../common/i18n/locale.service.js';
+import {
+  type AdminAuditTxPort,
+  requireAdminAuditPort,
+} from '../../common/ports/admin-audit.helper.js';
 import { DRIZZLE_DB } from '../../database/database.module.js';
 import { catalogProductNotFoundException, CatalogService } from '../catalog/index.js';
 import { InventoryService } from '../inventory/index.js';
@@ -173,13 +186,38 @@ function computeSnapshotHash(payload: Omit<QuoteSnapshot, 'quotedAt' | 'snapshot
 }
 
 @Injectable()
-export class PricingService {
+export class PricingService implements OnModuleInit {
+  private readonly logger = new Logger(PricingService.name);
+  private adminAuditPort: AdminAuditTxPort | null = null;
+
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: DatabaseClient,
     private readonly catalogService: CatalogService,
     private readonly inventoryService: InventoryService,
     private readonly localeService: LocaleService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  onModuleInit(): void {
+    if (!this.moduleRef) {
+      this.logger.warn(
+        'ModuleRef missing during PricingService initialization; ADMIN_AUDIT_PORT unavailable.',
+      );
+      return;
+    }
+    try {
+      this.adminAuditPort = this.moduleRef.get<AdminAuditTxPort>(ADMIN_AUDIT_PORT, {
+        strict: false,
+      });
+    } catch {
+      this.adminAuditPort = null;
+    }
+    if (!this.adminAuditPort) {
+      this.logger.warn(
+        'ADMIN_AUDIT_PORT is not bound in PricingService; price_list/policy writes will fail closed with 503.',
+      );
+    }
+  }
 
   async createPriceList(
     productId: string,
@@ -295,8 +333,19 @@ export class PricingService {
     }
 
     const priceListId = uuidv7();
+    const reason =
+      typeof input.reason === 'string' && input.reason.trim().length > 0
+        ? input.reason.trim()
+        : null;
 
     return this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'price_list_create',
+        priceListId,
+      );
+
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`pricing_price_list:${productId}`}))`,
       );
@@ -341,6 +390,14 @@ export class PricingService {
           occupiesSeat: item.occupiesSeat,
         })),
       );
+
+      await auditPort.recordAudit(tx, {
+        actorUserId: createdBy,
+        action: 'price_list_create',
+        targetType: 'price_list',
+        targetId: priceListId,
+        reason,
+      });
 
       return {
         id: insertedList!.id,
@@ -419,6 +476,7 @@ export class PricingService {
   async createCancellationPolicy(
     productId: string,
     input: CreateCancellationPolicyInput,
+    actorUserId = 'system',
   ): Promise<AdminCancellationPolicyDto> {
     const product = await this.catalogService.getProductInventoryTarget(productId);
     if (!product) {
@@ -430,8 +488,20 @@ export class PricingService {
       typeof input.weatherClause === 'string' && input.weatherClause.trim().length > 0
         ? input.weatherClause.trim()
         : null;
+    const reason =
+      typeof input.reason === 'string' && input.reason.trim().length > 0
+        ? input.reason.trim()
+        : null;
+    const policyId = uuidv7();
 
     return this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'policy_create',
+        policyId,
+      );
+
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`pricing_policy:${productId}`}))`,
       );
@@ -447,13 +517,21 @@ export class PricingService {
       const [inserted] = await tx
         .insert(pricingCancellationPolicies)
         .values({
-          id: uuidv7(),
+          id: policyId,
           productId,
           version,
           rules,
           weatherClause,
         })
         .returning();
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'policy_create',
+        targetType: 'cancellation_policy',
+        targetId: policyId,
+        reason,
+      });
 
       return {
         id: inserted!.id,

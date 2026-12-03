@@ -1,4 +1,5 @@
 import {
+  and,
   countries,
   type DatabaseClient,
   desc,
@@ -9,7 +10,13 @@ import {
   supplySuppliers,
   uuidv7,
 } from '@internationalota/db';
-import { Inject, Injectable } from '@nestjs/common';
+import { ADMIN_AUDIT_PORT } from '@internationalota/shared';
+import { Inject, Injectable, Logger, type OnModuleInit, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import {
+  type AdminAuditTxPort,
+  requireAdminAuditPort,
+} from '../../common/ports/admin-audit.helper.js';
 import { DRIZZLE_DB } from '../../database/database.module.js';
 import {
   supplierInvalidCountryException,
@@ -21,6 +28,7 @@ import type {
   ListSuppliersOptions,
   SupplierRecord,
   SupplierStatus,
+  SupplierSummary,
   UpdateSupplierInput,
 } from './supply.types.js';
 
@@ -54,8 +62,31 @@ function normalizeOptionalText(val: string | null | undefined): string | null | 
 }
 
 @Injectable()
-export class SupplyService {
-  constructor(@Inject(DRIZZLE_DB) private readonly db: DatabaseClient) {}
+export class SupplyService implements OnModuleInit {
+  private readonly logger = new Logger(SupplyService.name);
+  private adminAuditPort: AdminAuditTxPort | null = null;
+
+  constructor(
+    @Inject(DRIZZLE_DB) private readonly db: DatabaseClient,
+    @Optional() private readonly moduleRef?: ModuleRef,
+  ) {}
+
+  onModuleInit(): void {
+    if (this.moduleRef) {
+      try {
+        this.adminAuditPort = this.moduleRef.get<AdminAuditTxPort>(ADMIN_AUDIT_PORT, {
+          strict: false,
+        });
+      } catch {
+        this.adminAuditPort = null;
+      }
+    }
+    if (!this.adminAuditPort) {
+      this.logger.warn(
+        'ADMIN_AUDIT_PORT is not bound in SupplyService; supplier writes will fail closed with 503.',
+      );
+    }
+  }
 
   private assertUuid(id: string): void {
     if (!UUID_REGEX.test(id)) {
@@ -78,31 +109,57 @@ export class SupplyService {
     return code;
   }
 
-  async createSupplier(input: CreateSupplierInput): Promise<SupplierRecord> {
+  async createSupplier(
+    input: CreateSupplierInput,
+    actorUserId = 'system',
+  ): Promise<SupplierRecord> {
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (!name) {
       throw supplierValidationException('name is required');
     }
 
     const countryAlpha2 = await this.assertCountryExists(input.countryAlpha2);
+    const reason = normalizeOptionalText(input.reason) ?? null;
 
-    const [created] = await this.db
-      .insert(supplySuppliers)
-      .values({
-        id: uuidv7(),
-        name,
-        legalName: normalizeOptionalText(input.legalName) ?? null,
-        countryAlpha2,
-        contactEmail: normalizeOptionalText(input.contactEmail) ?? null,
-        contactPhone: normalizeOptionalText(input.contactPhone) ?? null,
-        status: 'active',
-      })
-      .returning();
+    return this.db.transaction(async (tx) => {
+      const id = uuidv7();
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'supplier_create',
+        id,
+      );
 
-    return toSupplierRecord(created!);
+      const [created] = await tx
+        .insert(supplySuppliers)
+        .values({
+          id,
+          name,
+          legalName: normalizeOptionalText(input.legalName) ?? null,
+          countryAlpha2,
+          contactEmail: normalizeOptionalText(input.contactEmail) ?? null,
+          contactPhone: normalizeOptionalText(input.contactPhone) ?? null,
+          status: 'active',
+        })
+        .returning();
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'supplier_create',
+        targetType: 'supplier',
+        targetId: created!.id,
+        reason,
+      });
+
+      return toSupplierRecord(created!);
+    });
   }
 
-  async updateSupplier(id: string, input: UpdateSupplierInput): Promise<SupplierRecord> {
+  async updateSupplier(
+    id: string,
+    input: UpdateSupplierInput,
+    actorUserId = 'system',
+  ): Promise<SupplierRecord> {
     this.assertUuid(id);
 
     const updates: {
@@ -138,39 +195,78 @@ export class SupplyService {
       updates.contactPhone = normalizeOptionalText(input.contactPhone) ?? null;
     }
 
-    const [updated] = await this.db
-      .update(supplySuppliers)
-      .set(updates)
-      .where(eq(supplySuppliers.id, id))
-      .returning();
+    const reason = normalizeOptionalText(input.reason) ?? null;
 
-    if (!updated) {
-      throw supplierNotFoundException();
-    }
+    return this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(
+        this.adminAuditPort,
+        this.logger,
+        'supplier_update',
+        id,
+      );
 
-    return toSupplierRecord(updated);
+      const [updated] = await tx
+        .update(supplySuppliers)
+        .set(updates)
+        .where(eq(supplySuppliers.id, id))
+        .returning();
+
+      if (!updated) {
+        throw supplierNotFoundException();
+      }
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action: 'supplier_update',
+        targetType: 'supplier',
+        targetId: updated.id,
+        reason,
+      });
+
+      return toSupplierRecord(updated);
+    });
   }
 
-  async setSupplierStatus(id: string, status: SupplierStatus): Promise<SupplierRecord> {
+  async setSupplierStatus(
+    id: string,
+    status: SupplierStatus,
+    actorUserId = 'system',
+    rawReason?: string | null,
+  ): Promise<SupplierRecord> {
     this.assertUuid(id);
     if (!SUPPLIER_STATUSES.includes(status)) {
       throw supplierValidationException(`unsupported status "${status}"`);
     }
 
-    const [updated] = await this.db
-      .update(supplySuppliers)
-      .set({
-        status,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(supplySuppliers.id, id))
-      .returning();
+    const action = status === 'suspended' ? 'supplier_suspend' : 'supplier_reactivate';
+    const reason = normalizeOptionalText(rawReason) ?? null;
 
-    if (!updated) {
-      throw supplierNotFoundException();
-    }
+    return this.db.transaction(async (tx) => {
+      const auditPort = requireAdminAuditPort(this.adminAuditPort, this.logger, action, id);
 
-    return toSupplierRecord(updated);
+      const [updated] = await tx
+        .update(supplySuppliers)
+        .set({
+          status,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(supplySuppliers.id, id))
+        .returning();
+
+      if (!updated) {
+        throw supplierNotFoundException();
+      }
+
+      await auditPort.recordAudit(tx, {
+        actorUserId,
+        action,
+        targetType: 'supplier',
+        targetId: updated.id,
+        reason,
+      });
+
+      return toSupplierRecord(updated);
+    });
   }
 
   async getSupplierById(id: string): Promise<SupplierRecord> {
@@ -184,23 +280,51 @@ export class SupplyService {
 
   async listSuppliers(options: ListSuppliersOptions = {}): Promise<SupplierRecord[]> {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), MAX_ADMIN_SUPPLIER_LIMIT);
-    const baseQuery = this.db.select().from(supplySuppliers);
+    const conditions = [];
 
     if (options.status) {
       if (!SUPPLIER_STATUSES.includes(options.status)) {
         throw supplierValidationException(`unsupported status filter "${options.status}"`);
       }
-      const rows = await baseQuery
-        .where(eq(supplySuppliers.status, options.status))
-        .orderBy(desc(supplySuppliers.createdAt), desc(supplySuppliers.id))
-        .limit(limit);
-      return rows.map(toSupplierRecord);
+      conditions.push(eq(supplySuppliers.status, options.status));
     }
 
-    const rows = await baseQuery
+    const trimmedQ = options.q?.trim();
+    if (trimmedQ) {
+      const pattern = `%${trimmedQ}%`;
+      conditions.push(
+        sql`(${supplySuppliers.name} ILIKE ${pattern} OR ${supplySuppliers.legalName} ILIKE ${pattern})`,
+      );
+    }
+
+    const rows = await this.db
+      .select()
+      .from(supplySuppliers)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(supplySuppliers.createdAt), desc(supplySuppliers.id))
       .limit(limit);
     return rows.map(toSupplierRecord);
+  }
+
+  async getSupplierSummaryMap(): Promise<ReadonlyMap<string, SupplierSummary>> {
+    const rows = await this.db
+      .select({
+        id: supplySuppliers.id,
+        name: supplySuppliers.name,
+        status: supplySuppliers.status,
+      })
+      .from(supplySuppliers);
+
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        {
+          id: r.id,
+          name: r.name,
+          status: r.status as SupplierStatus,
+        },
+      ]),
+    );
   }
 
   // --- Inter-module public API for sibling modules (catalog, booking, etc.) ---

@@ -60,12 +60,26 @@ export type AdminAuditAction =
   | 'departure_close'
   | 'departure_reopen'
   | 'departure_cancel'
+  | 'departure_update'
+  | 'departures_generate'
   | 'booking_reject'
   | 'reconciliation_run'
   | 'admin_role_grant'
   | 'company_profile_update'
   | 'payment_provider_update'
-  | 'settings_key_rotate';
+  | 'settings_key_rotate'
+  | 'supplier_create'
+  | 'supplier_update'
+  | 'supplier_suspend'
+  | 'supplier_reactivate'
+  | 'product_create'
+  | 'product_update'
+  | 'product_translation_upsert'
+  | 'product_images_replace'
+  | 'product_publish'
+  | 'product_archive'
+  | 'price_list_create'
+  | 'policy_create';
 
 export interface AdminAuditRecordInput {
   readonly actorUserId: string;

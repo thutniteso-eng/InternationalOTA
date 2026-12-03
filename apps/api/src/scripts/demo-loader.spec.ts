@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { type DatabaseClient, seedReferenceData } from '@internationalota/db';
+import { addDays, todayInTimeZone } from '@internationalota/time';
 import type { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -106,7 +107,9 @@ describe('Phu Quoc demo loader & customer browse API integration tests (P2-09A)'
     expect(parseAgeBand('5-9')).toEqual({ minAge: 5, maxAge: 9 });
     expect(parseAgeBand('0-4')).toEqual({ minAge: 0, maxAge: 4 });
 
-    const fixedNow = new Date('2026-11-27T01:00:00.000Z');
+    const todayVn = todayInTimeZone('Asia/Ho_Chi_Minh');
+    const fixedDateStr = addDays(todayVn, 1);
+    const fixedNow = new Date(`${fixedDateStr}T01:00:00.000Z`);
     const logsRun1: string[] = [];
     const run1 = await runDemoLoader(
       { supplyService, catalogService, inventoryService, pricingService },
@@ -194,15 +197,19 @@ describe('Phu Quoc demo loader & customer browse API integration tests (P2-09A)'
     expect(detailVi.fromPrice?.amountMinor).toBe('950000');
 
     // Public availability returns 61-day departures with 40 seats initially
-    const fromDate = '2026-11-28';
-    const toDate = '2026-12-10';
+    const fromDate = addDays(fixedDateStr, 1);
+    const toDate = addDays(fixedDateStr, 13);
+    const targetDate = addDays(fixedDateStr, 8);
+    const closedDate = addDays(fixedDateStr, 9);
+    const scubaFrom = addDays(fixedDateStr, 4);
+    const scubaTo = addDays(fixedDateStr, 10);
     const availRes = await fetch(
       `${baseUrl}/catalog/products/${detailVi.id}/availability?from=${fromDate}&to=${toDate}`,
     );
     expect(availRes.status).toBe(200);
     const availJson = (await availRes.json()) as PublicAvailabilityResponse;
     expect(availJson.items.length).toBeGreaterThan(5);
-    const targetDep = availJson.items.find((d) => d.localDate === '2026-12-05')!;
+    const targetDep = availJson.items.find((d) => d.localDate === targetDate)!;
     expect(targetDep.remaining).toBe(40);
 
     // Quote for "Tour cano 4 đảo": 2 adults (950k*2) + 1 child (650k) + 1 infant (0) = 2,550,000 VND, seats=3
@@ -228,7 +235,7 @@ describe('Phu Quoc demo loader & customer browse API integration tests (P2-09A)'
     );
     const scubaDetail = (await scubaDetailRes.json()) as PublicCatalogProductDetail;
     const scubaAvailRes = await fetch(
-      `${baseUrl}/catalog/products/${scubaDetail.id}/availability?from=2026-12-01&to=2026-12-07`,
+      `${baseUrl}/catalog/products/${scubaDetail.id}/availability?from=${scubaFrom}&to=${scubaTo}`,
     );
     const scubaAvail = (await scubaAvailRes.json()) as PublicAvailabilityResponse;
     const scubaQuoteRes = await fetch(
@@ -252,11 +259,11 @@ describe('Phu Quoc demo loader & customer browse API integration tests (P2-09A)'
     });
     expect(alloc.status).toBe('allocated');
 
-    const closedDep = availJson.items.find((d) => d.localDate === '2026-12-06')!;
+    const closedDep = availJson.items.find((d) => d.localDate === closedDate)!;
     await inventoryService.closeDeparture(closedDep.id);
 
     const availAfterRes = await fetch(
-      `${baseUrl}/catalog/products/${detailVi.id}/availability?from=2026-12-05&to=2026-12-06`,
+      `${baseUrl}/catalog/products/${detailVi.id}/availability?from=${targetDate}&to=${closedDate}`,
     );
     const availAfter = (await availAfterRes.json()) as PublicAvailabilityResponse;
     const updatedTarget = availAfter.items.find((d) => d.id === targetDep.id);

@@ -19,6 +19,7 @@ import {
   money,
   multiplyByInt,
   negate,
+  parseFormattedMoneyInput,
   parseMoney,
   RoundingMode,
   subtract,
@@ -402,6 +403,39 @@ describe('packages/money - Unit Tests', () => {
       expect(() => fromJSON({ amountMinor: '100', currency: 'INVALID' })).toThrow(
         UnsupportedCurrencyError,
       );
+    });
+  });
+
+  describe('parseFormattedMoneyInput (AC4, no parseFloat)', () => {
+    it('parses grouped VND strings ("1.250.000" and "1,250,000") and rejects fractional VND', () => {
+      expect(parseFormattedMoneyInput('1.250.000', 'VND')).toEqual({
+        ok: true,
+        amountMinor: 1250000n,
+      });
+      expect(parseFormattedMoneyInput('1,250,000', 'VND')).toEqual({
+        ok: true,
+        amountMinor: 1250000n,
+      });
+      expect(parseFormattedMoneyInput('890000', 'VND')).toEqual({
+        ok: true,
+        amountMinor: 890000n,
+      });
+      expect(parseFormattedMoneyInput('0', 'VND')).toEqual({ ok: true, amountMinor: 0n });
+      expect(parseFormattedMoneyInput('1250.5', 'VND')).toEqual({
+        ok: false,
+        error: 'fractional',
+      });
+      expect(parseFormattedMoneyInput('1,250,000.50', 'VND')).toEqual({
+        ok: false,
+        error: 'fractional',
+      });
+      expect(parseFormattedMoneyInput('-50000', 'VND')).toEqual({ ok: false, error: 'invalid' });
+      expect(parseFormattedMoneyInput('abc', 'VND')).toEqual({ ok: false, error: 'invalid' });
+      expect(parseFormattedMoneyInput('19.99', 'USD')).toEqual({ ok: true, amountMinor: 1999n });
+      expect(parseFormattedMoneyInput('19.999', 'USD')).toEqual({
+        ok: false,
+        error: 'fractional',
+      });
     });
   });
 });

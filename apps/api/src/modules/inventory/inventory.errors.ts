@@ -85,3 +85,28 @@ export function inventoryInvalidQueryException(reason: string): BadRequestExcept
     errorCode: 'inventory.query.invalidParams',
   });
 }
+
+export function inventoryPastFromDateException(
+  fromDate: string,
+  todayLocal: string,
+  timeZone: string,
+): UnprocessableEntityException {
+  return new UnprocessableEntityException({
+    message: `fromDate (${fromDate}) cannot be earlier than today (${todayLocal}) in product time zone ${timeZone}.`,
+    i18nKey: 'inventory.departures.pastFromDate',
+    i18nParams: { fromDate, todayLocal, timeZone },
+    errorCode: 'inventory.departures.pastFromDate',
+  });
+}
+
+export function inventoryTooManyLocalTimesException(
+  count: number,
+  max: number,
+): UnprocessableEntityException {
+  return new UnprocessableEntityException({
+    message: `Cannot generate departures for more than ${max} localTimes in a single batch (received ${count}).`,
+    i18nKey: 'inventory.departures.tooManyLocalTimes',
+    i18nParams: { count, max },
+    errorCode: 'inventory.departures.tooManyLocalTimes',
+  });
+}
