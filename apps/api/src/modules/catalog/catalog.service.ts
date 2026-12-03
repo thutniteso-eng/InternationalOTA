@@ -61,7 +61,7 @@ import type {
   CreateProductInput,
   GeoPoint,
   ProductImageDto,
-  ProductImageHeadCheckResult,
+  ProductImageHeadWarningDto,
   ProductImageInput,
   ProductPublishChecklistDto,
   ProductTranslationDto,
@@ -75,6 +75,7 @@ import type {
   UpdateProductInput,
   UpsertTranslationInput,
 } from './catalog.types.js';
+import { probeImageHead } from './image-head-probe.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COUNTRY_ALPHA2_REGEX = /^[A-Z]{2}$/;
@@ -83,8 +84,6 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const DEFAULT_RADIUS_KM = 25;
 const MAX_RADIUS_KM = 200;
-const IMAGE_HEAD_TIMEOUT_MS = 5000;
-const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 
 export function slugifyToAscii(text: string): string {
   return text
@@ -432,77 +431,6 @@ export class CatalogService implements OnModuleInit {
     };
   }
 
-  private async probeImageHead(url: string): Promise<ProductImageHeadCheckResult> {
-    try {
-      const res = await fetch(url, {
-        method: 'HEAD',
-        signal: AbortSignal.timeout(IMAGE_HEAD_TIMEOUT_MS),
-      });
-      const contentTypeRaw = res.headers.get('content-type');
-      const contentType = contentTypeRaw
-        ? contentTypeRaw.split(';')[0]!.trim().toLowerCase()
-        : null;
-      const contentLengthHeader = res.headers.get('content-length');
-      const contentLengthBytes =
-        contentLengthHeader && /^\d+$/.test(contentLengthHeader.trim())
-          ? Number.parseInt(contentLengthHeader.trim(), 10)
-          : null;
-
-      if (!res.ok) {
-        return {
-          url,
-          ok: false,
-          statusCode: res.status,
-          contentType,
-          contentLengthBytes,
-          warningCode: 'non_2xx',
-          message: `HEAD request returned HTTP ${res.status}`,
-        };
-      }
-      if (!contentType || !contentType.startsWith('image/')) {
-        return {
-          url,
-          ok: false,
-          statusCode: res.status,
-          contentType,
-          contentLengthBytes,
-          warningCode: 'invalid_content_type',
-          message: `Expected image/* content-type (got "${contentType ?? 'none'}")`,
-        };
-      }
-      if (contentLengthBytes !== null && contentLengthBytes > MAX_IMAGE_SIZE_BYTES) {
-        return {
-          url,
-          ok: false,
-          statusCode: res.status,
-          contentType,
-          contentLengthBytes,
-          warningCode: 'too_large',
-          message: `Image size ${contentLengthBytes} exceeds 10 MB limit`,
-        };
-      }
-      return {
-        url,
-        ok: true,
-        statusCode: res.status,
-        contentType,
-        contentLengthBytes,
-        warningCode: null,
-        message: null,
-      };
-    } catch (err: unknown) {
-      return {
-        url,
-        ok: false,
-        statusCode: null,
-        contentType: null,
-        contentLengthBytes: null,
-        warningCode: 'fetch_failed',
-        message: err instanceof Error ? err.message : String(err),
-      };
-    }
-  }
-
   async createProduct(
     input: CreateProductInput,
     actorUserId = 'system',
@@ -812,10 +740,11 @@ export class CatalogService implements OnModuleInit {
       };
     });
 
-    // Perform non-blocking server-side HEAD checks outside DB transaction
-    const headChecks = await Promise.all(normalized.map((img) => this.probeImageHead(img.url)));
+    // Perform non-blocking SSRF-safe server-side HEAD checks outside DB transaction
+    const headChecks = await Promise.all(normalized.map((img) => probeImageHead(img.url)));
+    const warnings: ProductImageHeadWarningDto[] = [];
     for (const check of headChecks) {
-      if (!check.ok) {
+      if (!check.ok && check.warningCode) {
         this.logger.warn(
           JSON.stringify({
             level: 'warn',
@@ -823,12 +752,13 @@ export class CatalogService implements OnModuleInit {
             productId,
             url: check.url,
             warningCode: check.warningCode,
-            statusCode: check.statusCode,
-            contentType: check.contentType,
-            contentLengthBytes: check.contentLengthBytes,
-            message: check.message,
           }),
         );
+        warnings.push({
+          url: check.url,
+          ok: false,
+          warningCode: check.warningCode,
+        });
       }
     }
 
@@ -868,7 +798,7 @@ export class CatalogService implements OnModuleInit {
         sort: img.sort,
         alt: img.alt,
       })),
-      warnings: headChecks.filter((c) => !c.ok),
+      warnings,
     };
   }
 

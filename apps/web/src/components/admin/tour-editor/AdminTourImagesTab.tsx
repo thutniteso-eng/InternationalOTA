@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import {
   replaceAdminProductImages,
   type AdminCatalogProductDto,
-  type ProductImageHeadCheckResult,
+  type ProductImageHeadWarningDto,
 } from '@/lib/admin-catalog-api';
 
 interface EditableImageRow {
@@ -32,7 +32,7 @@ export function AdminTourImagesTab({
       altEn: img.alt['en'] ?? '',
     })),
   );
-  const [warnings, setWarnings] = useState<readonly ProductImageHeadCheckResult[]>([]);
+  const [warnings, setWarnings] = useState<readonly ProductImageHeadWarningDto[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedCount, setSavedCount] = useState<number | null>(null);
@@ -153,7 +153,7 @@ export function AdminTourImagesTab({
               </div>
               {warning && warning.warningCode ? (
                 <div className="errorBox" data-testid={`image-warning-${idx}`}>
-                  {`${t(locale, 'admin.tours.images.warningBadge', { code: warning.warningCode })}${warning.message ? ` — ${warning.message}` : ''}`}
+                  {t(locale, 'admin.tours.images.warningBadge', { code: warning.warningCode })}
                 </div>
               ) : null}
               <div className="panelActions">

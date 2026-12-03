@@ -1,3 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type DatabaseClient, grantRoleByEmail, seedReferenceData } from '@internationalota/db';
 import type { AdminAuditAction } from '@internationalota/shared';
 import { addDays, todayInTimeZone } from '@internationalota/time';
@@ -22,6 +28,7 @@ import { PricingModule, PricingService } from '../pricing/index.js';
 import { type SupplierRecord, SupplyModule, SupplyService } from '../supply/index.js';
 import { CatalogModule } from './catalog.module.js';
 import { CatalogService } from './catalog.service.js';
+import { imageHeadProbeRuntime, isBlockedIpAddress, probeImageHead } from './image-head-probe.js';
 import type {
   AdminCatalogProductDto,
   AdminProductListResponse,
@@ -585,33 +592,32 @@ describe('Admin Catalog & Operations API Hardening (TASK-R-3 AC1-AC4)', () => {
     );
     expect(trEnRes.status).toBe(200);
 
-    const fetchSpy = stubHttpsImageHeadFetch({
-      'https://cdn.example.test/tour-cover.jpg': {
-        status: 200,
-        contentType: 'image/jpeg',
-        contentLength: '142000',
-      },
-    });
-    try {
-      const imgRes = await requestJson<SetProductImagesResult>(
-        'PUT',
-        `/admin/products/${productId}/images`,
-        operatorCookie,
-        {
-          images: [
-            {
-              url: 'https://cdn.example.test/tour-cover.jpg',
-              alt: { vi: 'Ảnh Bãi Sao', en: 'Bai Sao photo' },
-            },
-          ],
-          reason: 'add cover image',
+    const imgRes = await withMockedHttpsImageProbeServer(
+      {
+        '/tour-cover.jpg': {
+          status: 200,
+          contentType: 'image/jpeg',
+          contentLength: '142000',
         },
-      );
-      expect(imgRes.status).toBe(200);
-      expect(imgRes.body.warnings).toEqual([]);
-    } finally {
-      fetchSpy.mockRestore();
-    }
+      },
+      async () =>
+        requestJson<SetProductImagesResult>(
+          'PUT',
+          `/admin/products/${productId}/images`,
+          operatorCookie,
+          {
+            images: [
+              {
+                url: 'https://cdn.example.test/tour-cover.jpg',
+                alt: { vi: 'Ảnh Bãi Sao', en: 'Bai Sao photo' },
+              },
+            ],
+            reason: 'add cover image',
+          },
+        ),
+    );
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.body.warnings).toEqual([]);
 
     const todayVn = todayInTimeZone('Asia/Ho_Chi_Minh');
     const depFrom = addDays(todayVn, 2);
@@ -916,50 +922,56 @@ describe('Admin Catalog & Operations API Hardening (TASK-R-3 AC1-AC4)', () => {
     );
     expect(nonHttps.status).toBe(400);
 
-    const fetchSpy = stubHttpsImageHeadFetch({
-      'https://cdn.example.test/good.jpg': {
-        status: 200,
-        contentType: 'image/jpeg',
-        contentLength: '204800',
-      },
-      'https://cdn.example.test/missing.jpg': {
-        status: 404,
-        contentType: 'text/plain',
-      },
-      'https://cdn.example.test/webpage.html': {
-        status: 200,
-        contentType: 'text/html; charset=utf-8',
-        contentLength: '1024',
-      },
-      'https://cdn.example.test/huge.png': {
-        status: 200,
-        contentType: 'image/png',
-        contentLength: String(11 * 1024 * 1024),
-      },
-    });
-    try {
-      const imgRes = await requestJson<SetProductImagesResult>(
-        'PUT',
-        `/admin/products/${prod.body.id}/images`,
-        operatorCookie,
-        {
-          images: [
-            { url: 'https://cdn.example.test/good.jpg', alt: { vi: 'Tốt', en: 'Good' } },
-            { url: 'https://cdn.example.test/missing.jpg', alt: { vi: 'Thiếu', en: 'Missing' } },
-            { url: 'https://cdn.example.test/webpage.html', alt: { vi: 'HTML', en: 'HTML' } },
-            { url: 'https://cdn.example.test/huge.png', alt: { vi: 'Lớn', en: 'Large' } },
-          ],
+    const imgRes = await withMockedHttpsImageProbeServer(
+      {
+        '/good.jpg': {
+          status: 200,
+          contentType: 'image/jpeg',
+          contentLength: '204800',
         },
-      );
-      expect(imgRes.status).toBe(200);
-      expect(imgRes.body.images).toHaveLength(4);
-      expect(imgRes.body.warnings.map((w) => [w.url, w.warningCode])).toEqual([
-        ['https://cdn.example.test/missing.jpg', 'non_2xx'],
-        ['https://cdn.example.test/webpage.html', 'invalid_content_type'],
-        ['https://cdn.example.test/huge.png', 'too_large'],
-      ]);
-    } finally {
-      fetchSpy.mockRestore();
+        '/missing.jpg': {
+          status: 404,
+          contentType: 'text/plain',
+        },
+        '/webpage.html': {
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          contentLength: '1024',
+        },
+        '/huge.png': {
+          status: 200,
+          contentType: 'image/png',
+          contentLength: String(11 * 1024 * 1024),
+        },
+      },
+      async () =>
+        requestJson<SetProductImagesResult>(
+          'PUT',
+          `/admin/products/${prod.body.id}/images`,
+          operatorCookie,
+          {
+            images: [
+              { url: 'https://cdn.example.test/good.jpg', alt: { vi: 'Tốt', en: 'Good' } },
+              { url: 'https://cdn.example.test/missing.jpg', alt: { vi: 'Thiếu', en: 'Missing' } },
+              { url: 'https://cdn.example.test/webpage.html', alt: { vi: 'HTML', en: 'HTML' } },
+              { url: 'https://cdn.example.test/huge.png', alt: { vi: 'Lớn', en: 'Large' } },
+            ],
+          },
+        ),
+    );
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.body.images).toHaveLength(4);
+    expect(imgRes.body.warnings).toEqual([
+      { url: 'https://cdn.example.test/missing.jpg', ok: false, warningCode: 'non_2xx' },
+      {
+        url: 'https://cdn.example.test/webpage.html',
+        ok: false,
+        warningCode: 'invalid_content_type',
+      },
+      { url: 'https://cdn.example.test/huge.png', ok: false, warningCode: 'too_large' },
+    ]);
+    for (const warning of imgRes.body.warnings) {
+      expect(Object.keys(warning).sort()).toEqual(['ok', 'url', 'warningCode']);
     }
 
     const fractionalRes = await requestJson(
@@ -982,23 +994,359 @@ describe('Admin Catalog & Operations API Hardening (TASK-R-3 AC1-AC4)', () => {
     );
     expect(fractionalRes.status).toBe(422);
   });
+
+  it('R1 Security: blocks SSRF targets, non-443 ports, redirects, DNS rebinding, and redacts probe headers/statuses', async () => {
+    // 1) Comprehensive IP range checks
+    for (const blockedIp of [
+      '127.0.0.1',
+      '127.10.20.30',
+      '10.0.0.5',
+      '172.16.0.1',
+      '172.31.255.254',
+      '192.168.1.10',
+      '169.254.169.254',
+      '100.64.0.1',
+      '100.127.255.254',
+      '0.0.0.0',
+      '224.0.0.1',
+      '::1',
+      '::',
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      '::ffff:169.254.169.254',
+      'fe80::1',
+      'fe80::1%eth0',
+      'fc00::1',
+      'fd12:3456::1',
+      'ff02::1',
+    ]) {
+      expect(isBlockedIpAddress(blockedIp), `expected ${blockedIp} to be blocked`).toBe(true);
+    }
+    for (const publicIp of [
+      '93.184.216.34',
+      '1.1.1.1',
+      '172.15.255.255',
+      '172.32.0.1',
+      '100.63.255.255',
+      '100.128.0.1',
+      '2606:2800:220:1:248:1893:25c8:1946',
+    ]) {
+      expect(isBlockedIpAddress(publicIp), `expected ${publicIp} to be allowed`).toBe(false);
+    }
+
+    const sup = await requestJson<SupplierRecord>('POST', '/admin/suppliers', adminCookie, {
+      name: 'R1 SSRF Supplier (Demo)',
+      countryAlpha2: 'VN',
+    });
+    const prod = await requestJson<AdminCatalogProductDto>(
+      'POST',
+      '/admin/products',
+      operatorCookie,
+      {
+        supplierId: sup.body.id,
+        kind: 'tour',
+        countryAlpha2: 'VN',
+        region: 'Phú Quốc',
+      },
+    );
+
+    // Trap HTTP server on loopback to guarantee redirects and blocked targets NEVER receive requests
+    let trapHits = 0;
+    const trapServer = http.createServer((_req, res) => {
+      trapHits += 1;
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('internal-secret');
+    });
+    await new Promise<void>((resolve) => trapServer.listen(0, '127.0.0.1', resolve));
+    const trapAddr = trapServer.address() as { port: number };
+    const trapUrl = `http://127.0.0.1:${trapAddr.port}/latest/meta-data`;
+
+    try {
+      const result = await withMockedHttpsImageProbeServer(
+        {
+          '/good.jpg': {
+            status: 200,
+            contentType: 'image/jpeg',
+            contentLength: '102400',
+          },
+          '/redirect.jpg': {
+            status: 302,
+            contentType: 'text/html',
+            location: trapUrl,
+          },
+          '/redirect-https.jpg': {
+            status: 301,
+            contentType: 'text/html',
+            location: 'https://169.254.169.254/latest/meta-data',
+          },
+        },
+        async (observer) => {
+          // URLs resolving to 127.0.0.1 / private / link-local / CGNAT / ULA / non-443 ports -> 0 connections made
+          const blockedRes = await requestJson<SetProductImagesResult>(
+            'PUT',
+            `/admin/products/${prod.body.id}/images`,
+            operatorCookie,
+            {
+              images: [
+                { url: 'https://127.0.0.1/loopback.jpg', alt: { vi: '1', en: '1' } },
+                { url: 'https://[::1]/loopback6.jpg', alt: { vi: '2', en: '2' } },
+                { url: 'https://169.254.169.254/meta.jpg', alt: { vi: '3', en: '3' } },
+                { url: 'https://10.0.0.5/lan.jpg', alt: { vi: '4', en: '4' } },
+                {
+                  url: 'https://rebind-local.example.test/dns-loopback.jpg',
+                  alt: { vi: '5', en: '5' },
+                },
+                {
+                  url: 'https://mixed-internal.example.test/dns-mixed.jpg',
+                  alt: { vi: '6', en: '6' },
+                },
+                { url: 'https://cgnat.example.test/cgnat.jpg', alt: { vi: '7', en: '7' } },
+                { url: 'https://ula.example.test/ula.jpg', alt: { vi: '8', en: '8' } },
+                { url: 'https://v6-linklocal.example.test/fe80.jpg', alt: { vi: '9', en: '9' } },
+                { url: 'https://cdn.example.test:8443/alt-port.jpg', alt: { vi: '10', en: '10' } },
+              ],
+            },
+          );
+          expect(blockedRes.status).toBe(200);
+          expect(blockedRes.body.warnings).toHaveLength(10);
+          for (const w of blockedRes.body.warnings) {
+            expect(w.warningCode).toBe('blocked_destination');
+            expect(w.ok).toBe(false);
+            expect(Object.keys(w).sort()).toEqual(['ok', 'url', 'warningCode']);
+          }
+          expect(observer.outboundRequests).toHaveLength(0);
+
+          // 3xx redirects are never followed; valid public image (via mocked DNS + real HTTPS server) passes;
+          // DNS rebinding host resolves once to pinned 93.184.216.34 even if second lookup would return 127.0.0.1
+          const mixedRes = await requestJson<SetProductImagesResult>(
+            'PUT',
+            `/admin/products/${prod.body.id}/images`,
+            operatorCookie,
+            {
+              images: [
+                { url: 'https://cdn.example.test/good.jpg', alt: { vi: 'Ok', en: 'Ok' } },
+                { url: 'https://cdn.example.test:443/good.jpg', alt: { vi: 'Ok443', en: 'Ok443' } },
+                { url: 'https://cdn.example.test/redirect.jpg', alt: { vi: 'R1', en: 'R1' } },
+                { url: 'https://cdn.example.test/redirect-https.jpg', alt: { vi: 'R2', en: 'R2' } },
+                { url: 'https://rebind-flip.example.test/good.jpg', alt: { vi: 'Pin', en: 'Pin' } },
+              ],
+            },
+          );
+          expect(mixedRes.status).toBe(200);
+          expect(mixedRes.body.warnings).toEqual([
+            {
+              url: 'https://cdn.example.test/redirect.jpg',
+              ok: false,
+              warningCode: 'redirect_not_followed',
+            },
+            {
+              url: 'https://cdn.example.test/redirect-https.jpg',
+              ok: false,
+              warningCode: 'redirect_not_followed',
+            },
+          ]);
+          expect(observer.dnsLookupCalls['rebind-flip.example.test']).toBe(1);
+          expect(
+            observer.outboundRequests.every(
+              (req) => req.pinnedIp === '93.184.216.34' && req.port === 443,
+            ),
+          ).toBe(true);
+          expect(trapHits).toBe(0);
+
+          // Direct probe check confirms non-blocked public image resolves ok=true
+          const directOk = await probeImageHead('https://cdn.example.test/good.jpg');
+          expect(directOk.ok).toBe(true);
+        },
+      );
+      void result;
+    } finally {
+      await new Promise<void>((resolve) => trapServer.close(() => resolve()));
+    }
+  });
 });
 
-function stubHttpsImageHeadFetch(
-  fixtures: Record<string, { status: number; contentType: string; contentLength?: string }>,
-) {
-  const realFetch = globalThis.fetch.bind(globalThis);
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    const match = fixtures[url];
-    if (match) {
-      const headers = new Headers({ 'content-type': match.contentType });
-      if (match.contentLength) {
-        headers.set('content-length', match.contentLength);
-      }
-      return new Response(null, { status: match.status, headers });
+interface MockHttpsRouteFixture {
+  readonly status: number;
+  readonly contentType: string;
+  readonly contentLength?: string;
+  readonly location?: string;
+}
+
+function generateTestCdnCertificate(): { key: string; cert: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'r3-ssrf-cert-'));
+  try {
+    const keyPath = join(dir, 'key.pem');
+    const certPath = join(dir, 'cert.pem');
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        keyPath,
+        '-out',
+        certPath,
+        '-days',
+        '1',
+        '-subj',
+        '/CN=cdn.example.test',
+        '-addext',
+        'subjectAltName=DNS:cdn.example.test,DNS:rebind-flip.example.test',
+      ],
+      { stdio: 'ignore' },
+    );
+    return {
+      key: readFileSync(keyPath, 'utf8'),
+      cert: readFileSync(certPath, 'utf8'),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function withMockedHttpsImageProbeServer<T>(
+  routes: Readonly<Record<string, MockHttpsRouteFixture>>,
+  fn: (observer: {
+    readonly outboundRequests: { hostname: string; pinnedIp: string | null; port: number }[];
+    readonly dnsLookupCalls: Record<string, number>;
+  }) => Promise<T>,
+): Promise<T> {
+  const { key, cert } = generateTestCdnCertificate();
+  const server = https.createServer({ key, cert }, (req, res) => {
+    const path = req.url ?? '/';
+    const match = routes[path];
+    if (!match) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end();
+      return;
     }
-    return realFetch(input, init);
+    const headers: Record<string, string> = {
+      'content-type': match.contentType,
+    };
+    if (match.contentLength) {
+      headers['content-length'] = match.contentLength;
+    }
+    if (match.location) {
+      headers['location'] = match.location;
+    }
+    res.writeHead(match.status, headers);
+    res.end();
   });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const serverAddr = server.address() as { port: number };
+
+  const dnsLookupCalls: Record<string, number> = {};
+  const outboundRequests: { hostname: string; pinnedIp: string | null; port: number }[] = [];
+
+  const lookupSpy = vi
+    .spyOn(imageHeadProbeRuntime, 'lookupAll')
+    .mockImplementation((hostname: string) => {
+      dnsLookupCalls[hostname] = (dnsLookupCalls[hostname] ?? 0) + 1;
+      switch (hostname) {
+        case 'cdn.example.test':
+          return Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+        case 'rebind-local.example.test':
+          return Promise.resolve([{ address: '127.0.0.1', family: 4 }]);
+        case 'mixed-internal.example.test':
+          return Promise.resolve([
+            { address: '93.184.216.34', family: 4 },
+            { address: '10.0.0.5', family: 4 },
+          ]);
+        case 'cgnat.example.test':
+          return Promise.resolve([{ address: '100.64.0.1', family: 4 }]);
+        case 'ula.example.test':
+          return Promise.resolve([{ address: 'fd00::1', family: 6 }]);
+        case 'v6-linklocal.example.test':
+          return Promise.resolve([{ address: 'fe80::1', family: 6 }]);
+        case 'rebind-flip.example.test':
+          return Promise.resolve(
+            dnsLookupCalls[hostname] === 1
+              ? [{ address: '93.184.216.34', family: 4 }]
+              : [{ address: '127.0.0.1', family: 4 }],
+          );
+        default:
+          return Promise.resolve([{ address: '127.0.0.1', family: 4 }]);
+      }
+    });
+
+  const realHttpsRequest = https.request.bind(https);
+  const httpsReqSpy = vi.spyOn(https, 'request').mockImplementation(((
+    rawOptions: https.RequestOptions | string | URL,
+    cb?: (res: http.IncomingMessage) => void,
+  ) => {
+    const opts = typeof rawOptions === 'string' || rawOptions instanceof URL ? {} : rawOptions;
+    const hostname = String(opts.hostname ?? '');
+    const reqPort = Number(opts.port ?? 443);
+
+    const record: { hostname: string; pinnedIp: string | null; port: number } = {
+      hostname,
+      pinnedIp: null,
+      port: reqPort,
+    };
+    outboundRequests.push(record);
+
+    if (
+      (hostname === 'cdn.example.test' || hostname === 'rebind-flip.example.test') &&
+      reqPort === 443 &&
+      typeof opts.lookup === 'function'
+    ) {
+      const origLookup = opts.lookup;
+      const proxiedReq = realHttpsRequest(
+        {
+          ...opts,
+          port: serverAddr.port,
+          servername: hostname,
+          ca: cert,
+          lookup: (h, o, fn) => {
+            const cbFn = typeof o === 'function' ? o : fn;
+            origLookup(h, o, (err, addressOrList, fam) => {
+              if (!err) {
+                record.pinnedIp = Array.isArray(addressOrList)
+                  ? (addressOrList[0]?.address ?? null)
+                  : typeof addressOrList === 'string'
+                    ? addressOrList
+                    : null;
+              }
+              if (Array.isArray(addressOrList)) {
+                (
+                  cbFn as (
+                    e: NodeJS.ErrnoException | null,
+                    addrs: { address: string; family: number }[],
+                  ) => void
+                )(err, [{ address: '127.0.0.1', family: 4 }]);
+              } else {
+                cbFn(err, '127.0.0.1', fam ?? 4);
+              }
+            });
+          },
+        },
+        cb,
+      );
+      const maskSocketRemoteAddress = (socket: NodeJS.EventEmitter) => {
+        Object.defineProperty(socket, 'remoteAddress', {
+          value: '93.184.216.34',
+          configurable: true,
+        });
+      };
+      if (proxiedReq.socket) {
+        maskSocketRemoteAddress(proxiedReq.socket);
+      }
+      proxiedReq.prependOnceListener('socket', maskSocketRemoteAddress);
+      return proxiedReq;
+    }
+
+    return realHttpsRequest(rawOptions as https.RequestOptions, cb);
+  }) as typeof https.request);
+
+  try {
+    return await fn({ outboundRequests, dnsLookupCalls });
+  } finally {
+    httpsReqSpy.mockRestore();
+    lookupSpy.mockRestore();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 }

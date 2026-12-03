@@ -31,19 +31,33 @@ export interface ProductImageDto {
   readonly alt: Record<string, string>;
 }
 
+export type ProductImageHeadWarningCode =
+  | 'blocked_destination'
+  | 'redirect_not_followed'
+  | 'non_2xx'
+  | 'invalid_content_type'
+  | 'too_large'
+  | 'fetch_failed';
+
+export interface ProductImageHeadWarningDto {
+  readonly url: string;
+  readonly ok: false;
+  readonly warningCode: ProductImageHeadWarningCode;
+}
+
 export interface ProductImageHeadCheckResult {
   readonly url: string;
   readonly ok: boolean;
-  readonly statusCode: number | null;
-  readonly contentType: string | null;
-  readonly contentLengthBytes: number | null;
-  readonly warningCode: 'non_2xx' | 'invalid_content_type' | 'too_large' | 'fetch_failed' | null;
-  readonly message: string | null;
+  readonly statusCode?: number | null;
+  readonly contentType?: string | null;
+  readonly contentLengthBytes?: number | null;
+  readonly warningCode: ProductImageHeadWarningCode | null;
+  readonly message?: string | null;
 }
 
 export interface SetProductImagesResult {
   readonly images: readonly ProductImageDto[];
-  readonly warnings: readonly ProductImageHeadCheckResult[];
+  readonly warnings: readonly ProductImageHeadWarningDto[];
 }
 
 export interface ProductPublishChecklistDto {

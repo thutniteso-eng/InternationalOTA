@@ -24,6 +24,8 @@ export type {
   GeoPoint,
   ProductImageDto,
   ProductImageHeadCheckResult,
+  ProductImageHeadWarningCode,
+  ProductImageHeadWarningDto,
   ProductImageInput,
   ProductPublishChecklistDto,
   ProductTranslationDto,
